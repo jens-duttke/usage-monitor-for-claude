@@ -533,6 +533,7 @@ class UsageMonitorForClaude:
             for other_key, other_pct in quota_fields.items():
                 if other_key != key and other_pct >= 99 and blocks_all_usage(other_key, result.data.get(other_key)):
                     any_blocking = True
+                    break
 
             if prev > reset_threshold and pct < prev and not any_blocking:
                 reset_detected = True
