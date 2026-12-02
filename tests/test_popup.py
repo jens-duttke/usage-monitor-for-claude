@@ -1304,6 +1304,22 @@ class TestPopupWindowCache(unittest.TestCase):
         popup._on_loaded.assert_called_once()
         self.windows[0].load_url.assert_not_called()
 
+    def test_failed_prewarm_retries_on_the_first_attach(self):
+        window = _fake_window()
+        self.webview.create_window.side_effect = (RuntimeError('window creation failed'), window)
+        with self.assertLogs('usage_monitor_for_claude.popup', level='WARNING') as logs:
+            self.cache.prewarm()
+
+        self.assertIn('Usage popup prewarm failed (RuntimeError)', logs.output[0])
+        popup = MagicMock()
+        self.cache.attach(popup)
+        window.events.loaded.fire()
+
+        self.assertEqual(self.webview.create_window.call_count, 2)
+        self.assertIs(popup._window, window)
+        window.load_url.assert_not_called()
+        popup._on_loaded.assert_called_once()
+
     def test_missing_loaded_event_discards_prewarmed_window_for_next_click(self):
         self.cache.prewarm()
         destroyed = threading.Event()

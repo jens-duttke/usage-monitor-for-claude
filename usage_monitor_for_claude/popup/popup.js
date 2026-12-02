@@ -15,6 +15,7 @@ let refreshPending = false;
  * textContent on heading elements so the HTML file stays language-neutral.
  *
  * @param {object} config - { colors, t (translations), app_version, data (initial snapshot) }
+ * @param {number} config.opening_id - Identifies this opening in resize reports.
  */
 function init(config) {
     openingId = config.opening_id;

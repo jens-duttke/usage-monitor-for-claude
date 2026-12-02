@@ -345,9 +345,13 @@ class PopupWindowCache:
         self._loaded = False
 
     def prewarm(self) -> None:
-        """Register a hidden popup before starting the Windows GUI loop."""
+        """Register a hidden popup at startup if one can be created."""
         with self._lock:
-            self._create(None)
+            try:
+                self._create(None)
+            except Exception as exc:
+                log.warning('Usage popup prewarm failed (%s). The first tray click will retry.', type(exc).__name__)
+                return
             self._prewarmed = True
 
     def attach(self, popup: UsagePopup) -> None:
@@ -405,8 +409,9 @@ class PopupWindowCache:
 
     def _create(self, popup: UsagePopup | None) -> None:
         """Create the shared window for *popup*.  The caller holds the lock."""
-        self._api = _PopupApi(popup)
-        window = self._window = _create_window(self._api)
+        api = _PopupApi(popup)
+        window = _create_window(api)
+        self._window, self._api = window, api
         self._loaded = False
         self._host = PopupHost(window, UsagePopup.WIDTH)
         if popup is not None:
