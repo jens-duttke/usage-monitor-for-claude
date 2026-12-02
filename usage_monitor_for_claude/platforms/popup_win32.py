@@ -31,6 +31,7 @@ REUSE_WINDOW = True
 PREWARM_WINDOW = True
 # Each opening owns its dismiss hooks and their message pump.
 FRESH_HOST_ON_OPEN = True
+# Seconds an opening may take to become visible before its window is discarded.
 OPEN_TIMEOUT = 15.0
 
 _BASELINE_DPI = 96

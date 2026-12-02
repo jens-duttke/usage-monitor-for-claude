@@ -43,6 +43,7 @@ REUSE_WINDOW = True
 PREWARM_WINDOW = False
 # The GTK host owns its signal connections for the lifetime of the window.
 FRESH_HOST_ON_OPEN = False
+# No reveal deadline: the controller failure it recovers from is specific to WebView2.
 OPEN_TIMEOUT = None
 
 _MARGIN = 8
