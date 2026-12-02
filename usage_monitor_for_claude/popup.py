@@ -18,6 +18,7 @@ import threading
 import time
 import webbrowser
 from datetime import datetime, timezone
+from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,15 +31,16 @@ from .formatting import (
     divider_positions, elapsed_pct, expand_popup_fields, field_period, format_credits, popup_label, resolve_icon_fields, time_until,
 )
 from .i18n import T
-from .platforms.popup import PREWARM_WINDOW, REUSE_WINDOW, WINDOW_KWARGS, PopupHost, popup_url
+from .platforms.popup import FRESH_HOST_ON_OPEN, OPEN_TIMEOUT, REUSE_WINDOW, WINDOW_KWARGS, PopupHost, popup_url, reload_popup
 from .settings import (
     BAR_BG, BAR_DIVIDER, BAR_FG, BAR_FG_WARN, BAR_MARKER, BG, COMPACT_HIDE, FG, FG_DIM, FG_HEADING, FG_LINK, FORECAST_CHART, ICON_FIELDS, POPUP_FIELDS,
 )
 
-_POPUP_DIR = Path(__file__).parent / 'popup'
+_POPUP_DOCUMENT = Path(__file__).parent / 'popup' / 'popup.html'
 _PLAN_DETAIL_KEYS = ('organization_type', 'rate_limit_tier')
-_LOGGER = logging.getLogger(__name__)
-_OPEN_TIMEOUT = 15.0
+_OPENING_IDS = count()
+
+log = logging.getLogger(__name__)
 
 __all__ = ['PopupWindowCache', 'UsagePopup', 'new_window_cache']
 
@@ -298,17 +300,17 @@ class _PopupApi:
         if (popup := self._popup) is not None:
             popup._end_drag()
 
-    def report_height(self, height: int) -> None:
+    def report_height(self, height: int, opening_id: int) -> None:
         """Called by JS ResizeObserver when content height changes."""
         popup = self._popup
-        if height and popup is not None and popup._prepared:
+        if height and popup is not None and popup._prepared and opening_id == popup._opening_id:
             popup._apply_height(height)
 
 
 def _create_window(api: _PopupApi) -> Any:
     """Create the hidden, frameless popup window.  Its document loads on its own."""
     return webview.create_window(
-        '', url=popup_url(_POPUP_DIR / 'popup.html'),
+        '', url=popup_url(_POPUP_DOCUMENT),
         width=UsagePopup.WIDTH, height=UsagePopup._INITIAL_HEIGHT,
         frameless=True, easy_drag=False,
         on_top=True, hidden=True,
@@ -323,10 +325,10 @@ class PopupWindowCache:
 
     Every pywebview window brings up its own WebKit web and network process on
     GTK, and ``destroy()`` does not stop them, so each destroyed window would
-    hold roughly 200 MB until the app quits. Windows creates its controller
-    at startup, before long idle periods can prevent new controllers from
-    initializing. Both platforms hide the window on close and reload it on
-    reopen.
+    hold roughly 200 MB until the app quits.  Windows creates its controller
+    at startup because creating another after a WebView2 runtime update may
+    fail with RPC_E_DISCONNECTED.  Both platforms hide the window on close
+    and reload it on reopen.
 
     The reload hands popup.js a fresh document.  That is deliberate: ``init()``
     registers its listeners without removing any, so calling it a second time
@@ -362,7 +364,7 @@ class PopupWindowCache:
                 return
 
             self._api._popup = popup  # type: ignore[union-attr]  # set together with the window
-            if PREWARM_WINDOW:
+            if FRESH_HOST_ON_OPEN:
                 # A prior Win32 dismiss pump may still be tearing down its hooks.
                 self._host = PopupHost(window, UsagePopup.WIDTH)
             popup._window, popup._host = window, self._host
@@ -374,28 +376,19 @@ class PopupWindowCache:
                 popup._on_loaded()
             return
 
-        if PREWARM_WINDOW:
-            threading.Thread(target=self._reload_windows, args=(window,), daemon=True).start()
+        if OPEN_TIMEOUT is not None:
+            # The reveal deadline must still run if native navigation blocks.
+            threading.Thread(target=popup._reload, daemon=True).start()
             return
 
         try:
-            window.load_url(popup_url(_POPUP_DIR / 'popup.html'))
+            reload_popup(window, _POPUP_DOCUMENT)
         except Exception:
             # A window that cannot be reloaded is no use; start over with a new one.
-            self._discard(window)
+            self.discard(popup, defer_destroy=False)
             with self._lock:
                 self._popup = popup
                 self._create(popup)
-
-    @staticmethod
-    def _reload_windows(window: Any) -> None:
-        """Navigate to a fresh document without blocking the popup's load deadline."""
-        try:
-            # Assigning the same Source to WebView2 can leave the existing document in place.
-            url = window.get_current_url().partition('?')[0]
-            window.load_url(f'{url}?open={time.monotonic_ns()}')
-        except Exception as exc:
-            _LOGGER.warning('Windows usage popup navigation failed: %s', type(exc).__name__)
 
     def release(self, popup: UsagePopup) -> None:
         """Hide the window after *popup* closed, keeping it for the next opening."""
@@ -421,14 +414,16 @@ class PopupWindowCache:
         window.events.loaded += lambda: self._on_loaded(window)
         window.events.closed += lambda: self._on_closed(window)
 
-    def _discard(self, window: Any, *, defer_destroy: bool = False) -> None:
-        """Forget *window* and destroy it as far as that works."""
+    def discard(self, popup: UsagePopup, *, defer_destroy: bool = True) -> None:
+        """Detach the window owned by *popup* and attempt to destroy it."""
         with self._lock:
-            if self._window is window:
-                self._popup = None
-                self._api._popup = None  # type: ignore[union-attr]  # set together with the window
-                self._window = self._host = self._api = None
-                self._prewarmed = False
+            if self._popup is not popup:
+                return
+            window = self._window
+            self._popup = None
+            self._api._popup = None  # type: ignore[union-attr]  # set together with the window
+            self._window = self._host = self._api = None
+            self._prewarmed = False
 
         if defer_destroy:
             threading.Thread(target=self._destroy, args=(window,), daemon=True).start()
@@ -503,6 +498,8 @@ class UsagePopup:
         self._moved_while_pinned = False
         self._shown = False
         self._prepared = False
+        self._opening_id = next(_OPENING_IDS)
+        self._opening_finished = threading.Event()
         self._closed = threading.Event()
         self._startup_lock = threading.Lock()
         # Serializes the resize/show geometry path across pywebview's
@@ -522,22 +519,32 @@ class UsagePopup:
         else:
             window_cache.attach(self)
         threading.Thread(target=self._dismiss_watch, daemon=True).start()
-        if PREWARM_WINDOW and window_cache is not None and not self._closed.wait(_OPEN_TIMEOUT):
-            self._expire_open(window_cache)
+        if OPEN_TIMEOUT is not None and window_cache is not None and not self._opening_finished.wait(OPEN_TIMEOUT):
+            self._expire_open(f'did not become visible within {OPEN_TIMEOUT:g} seconds')
         self._closed.wait()
 
-    def _expire_open(self, window_cache: PopupWindowCache) -> None:
-        """Release a Windows popup that never reached its visible state."""
+    def _reload(self) -> None:
+        try:
+            reload_popup(self._window, _POPUP_DOCUMENT)
+        except Exception as exc:
+            self._expire_open(f'navigation failed ({type(exc).__name__})')
+
+    def _expire_open(self, reason: str) -> None:
+        """Release a cached popup that never reached its visible state."""
+        cache = self._window_cache
+        if cache is None:
+            return
+
         with self._startup_lock:
             if self._shown or not self._running:
                 return
             self._close_started = True
             self._running = False
 
-        _LOGGER.warning('Windows usage popup did not become visible within %.0f seconds; discarding its WebView2 window', _OPEN_TIMEOUT)
+        log.warning('Usage popup %s. Restart the app if the next tray click also fails.', reason)
         self._host.stop_watch()
-        window_cache._discard(self._window, defer_destroy=True)
-        self._closed.set()
+        cache.discard(self)
+        self._finish_close()
 
     def _on_loaded(self) -> None:
         """Hand initialisation to a worker thread.
@@ -553,6 +560,7 @@ class UsagePopup:
         if not self._running:
             return
         config = _init_config(self.app.cache.snapshot, next_poll_time=self.app._next_poll_time)
+        config['opening_id'] = self._opening_id
         self._window.evaluate_js(f'init({json.dumps(config)})')
         if not self._running:
             return
@@ -590,8 +598,7 @@ class UsagePopup:
                 self._shown = True
 
             self._host.reveal()
-            if PREWARM_WINDOW:
-                _LOGGER.info('Windows usage popup revealed')
+            self._opening_finished.set()
             threading.Thread(target=self._update_loop, daemon=True).start()
 
     def _dismiss_watch(self) -> None:
@@ -604,19 +611,22 @@ class UsagePopup:
         return self._shown and not self._pinned
 
     def _on_window_closed(self) -> None:
-        self._running = False
+        with self._startup_lock:
+            self._close_started = True
+            self._running = False
         self._host.stop_watch()
-        self._closed.set()
+        self._finish_close()
 
     def _close(self) -> None:
         # The dismiss watch calls this again once the first call has woken it.
         # With a kept window that second call must not hide the window a
         # newer popup has taken over by then.
-        if self._close_started:
-            return
+        with self._startup_lock:
+            if self._close_started:
+                return
+            self._close_started = True
+            self._running = False
 
-        self._close_started = True
-        self._running = False
         self._host.stop_watch()
         if self._window_cache is not None:
             self._window_cache.release(self)
@@ -625,7 +635,11 @@ class UsagePopup:
                 self._window.destroy()
             except Exception:
                 pass
+        self._finish_close()
+
+    def _finish_close(self) -> None:
         self._closed.set()
+        self._opening_finished.set()
 
     def _set_pinned(self, pinned: bool) -> bool:
         """Apply the pin state and report what was applied.

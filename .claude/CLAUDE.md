@@ -21,7 +21,7 @@ Prioritize readability and auditability - users handle credentials and must be a
 ## Popup Window & DPI (Windows host)
 - Everything in this section describes `platforms/popup_win32.py`. `popup.py` itself owns only the data flow
 - The popup uses pywebview with a WinForms host window and Edge WebView2
-- The Windows host preloads one hidden popup at startup and reuses its WebView2 controller. Each reopen navigates to a fresh document so bridge listeners bind once. If the popup fails to become visible within 15 seconds, discard its window and let the next tray click try again.
+- The Windows host preloads one hidden popup because creating new controllers after a WebView2 runtime update can fail with `RPC_E_DISCONNECTED`. Reopening navigates only to the bundled popup document. If the popup fails to become visible within 15 seconds, discard the window so the next tray click can retry. Restart the app if WebView2 still cannot create a controller
 - pywebview 6.x `resize()` **and** `move()` both expect **logical pixels** (pywebview applies DPI scaling internally for both)
 - `_tray_position()` still receives physical pixel dimensions (needed to calculate position against Win32 physical coordinates) and returns **logical coordinates** for `move()` - never change this to physical
 - `_tray_position()` uses `Shell_TrayWnd` + `MonitorFromWindow` + `GetMonitorInfoW` to find the monitor that owns the taskbar, then compares `work.left > mon.left` (not `> 0`) to detect a left-side taskbar - this correctly handles multi-monitor layouts where the primary monitor is not at virtual x=0
