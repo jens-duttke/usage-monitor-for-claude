@@ -854,6 +854,7 @@ class TestReportHeight(unittest.TestCase):
 
         api = mock_webview.create_window.call_args.kwargs['js_api']
         popup = api._popup
+        popup._prepared = True
         self.addCleanup(popup._closed.set)
 
         return popup, api
@@ -862,7 +863,7 @@ class TestReportHeight(unittest.TestCase):
         """A first content height equal to the initial window height must still reveal the window."""
         popup, api = self._build_popup()
 
-        api.report_height(UsagePopup._INITIAL_HEIGHT)
+        api.report_height(UsagePopup._INITIAL_HEIGHT, popup._opening_id)
 
         popup._host.apply_geometry.assert_called_once_with(UsagePopup._INITIAL_HEIGHT, keep_position=False)
         popup._host.reveal.assert_called_once()
@@ -871,7 +872,7 @@ class TestReportHeight(unittest.TestCase):
         """A first content height different from the window height reveals the window."""
         popup, api = self._build_popup()
 
-        api.report_height(523)
+        api.report_height(523, popup._opening_id)
 
         popup._host.apply_geometry.assert_called_once_with(523, keep_position=False)
         popup._host.reveal.assert_called_once()
@@ -880,8 +881,8 @@ class TestReportHeight(unittest.TestCase):
         """An unchanged height must not resize or reveal again."""
         popup, api = self._build_popup()
 
-        api.report_height(523)
-        api.report_height(523)
+        api.report_height(523, popup._opening_id)
+        api.report_height(523, popup._opening_id)
 
         popup._host.apply_geometry.assert_called_once()
         popup._host.reveal.assert_called_once()
@@ -890,8 +891,8 @@ class TestReportHeight(unittest.TestCase):
         """A later height change resizes but does not restart the reveal path."""
         popup, api = self._build_popup()
 
-        api.report_height(523)
-        api.report_height(610)
+        api.report_height(523, popup._opening_id)
+        api.report_height(610, popup._opening_id)
 
         self.assertEqual(popup._host.apply_geometry.call_count, 2)
         popup._host.reveal.assert_called_once()
@@ -900,29 +901,37 @@ class TestReportHeight(unittest.TestCase):
         """A zero height carries no layout information."""
         popup, api = self._build_popup()
 
-        api.report_height(0)
+        api.report_height(0, popup._opening_id)
 
         popup._host.apply_geometry.assert_not_called()
+        popup._host.reveal.assert_not_called()
+
+    def test_height_report_before_preparation_is_ignored(self):
+        popup, api = self._build_popup()
+        popup._prepared = False
+
+        api.report_height(400, popup._opening_id)
+
         popup._host.reveal.assert_not_called()
 
     def test_moved_pinned_popup_keeps_its_position(self):
         """A pinned popup the user dragged must not snap back to the tray."""
         popup, api = self._build_popup()
-        api.report_height(400)
+        api.report_height(400, popup._opening_id)
         popup._pinned = True
         popup._moved_while_pinned = True
 
-        api.report_height(500)
+        api.report_height(500, popup._opening_id)
 
         self.assertTrue(popup._host.apply_geometry.call_args.kwargs['keep_position'])
 
     def test_pinned_popup_that_was_not_moved_still_anchors(self):
         """Pinning alone does not detach the popup from the tray anchor."""
         popup, api = self._build_popup()
-        api.report_height(400)
+        api.report_height(400, popup._opening_id)
         popup._pinned = True
 
-        api.report_height(500)
+        api.report_height(500, popup._opening_id)
 
         self.assertFalse(popup._host.apply_geometry.call_args.kwargs['keep_position'])
 
@@ -954,6 +963,8 @@ class TestDismissWatchShutdown(unittest.TestCase):
         popup._pinned = pinned
         popup._shown = True
         popup._closed = threading.Event()
+        popup._opening_finished = threading.Event()
+        popup._startup_lock = threading.Lock()
         popup._window = MagicMock()
         popup._window_cache = None
         popup._host = host
@@ -1239,6 +1250,9 @@ class TestPopupWindowCache(unittest.TestCase):
 
     def setUp(self):
         self.windows = []
+        patcher = patch('usage_monitor_for_claude.popup.OPEN_TIMEOUT', None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         def create_window(*_args, **_kwargs):
             window = _fake_window()
@@ -1268,6 +1282,66 @@ class TestPopupWindowCache(unittest.TestCase):
         self.cache.attach(MagicMock())
         self.windows[0].load_url.assert_not_called()
 
+    def test_prewarmed_document_is_initialized_once_on_first_open(self):
+        self.cache.prewarm()
+        self.windows[0].events.loaded.fire()
+        popup = MagicMock()
+
+        self.cache.attach(popup)
+
+        self.webview.create_window.assert_called_once()
+        self.windows[0].load_url.assert_not_called()
+        popup._on_loaded.assert_called_once()
+
+    def test_first_click_during_prewarm_waits_for_the_initial_document(self):
+        self.cache.prewarm()
+        popup = MagicMock()
+        self.cache.attach(popup)
+        popup._on_loaded.assert_not_called()
+
+        self.windows[0].events.loaded.fire()
+
+        popup._on_loaded.assert_called_once()
+        self.windows[0].load_url.assert_not_called()
+
+    def test_failed_prewarm_retries_on_the_first_attach(self):
+        window = _fake_window()
+        self.webview.create_window.side_effect = (RuntimeError('window creation failed'), window)
+        with self.assertLogs('usage_monitor_for_claude.popup', level='WARNING') as logs:
+            self.cache.prewarm()
+
+        self.assertIn('Usage popup prewarm failed (RuntimeError)', logs.output[0])
+        popup = MagicMock()
+        self.cache.attach(popup)
+        window.events.loaded.fire()
+
+        self.assertEqual(self.webview.create_window.call_count, 2)
+        self.assertIs(popup._window, window)
+        window.load_url.assert_not_called()
+        popup._on_loaded.assert_called_once()
+
+    def test_missing_loaded_event_discards_prewarmed_window_for_next_click(self):
+        self.cache.prewarm()
+        destroyed = threading.Event()
+        failed_window = self.windows[0]
+        failed_window.destroy.side_effect = destroyed.set
+        with patch('usage_monitor_for_claude.popup.OPEN_TIMEOUT', 0), \
+             patch.object(UsagePopup, '_dismiss_watch', lambda self: None), \
+             self.assertLogs('usage_monitor_for_claude.popup', level='WARNING') as logs:
+            UsagePopup(MagicMock(), self.cache)
+
+        self.assertTrue(destroyed.wait(1))
+        self.assertIn('did not become visible', logs.output[0])
+        self.host.stop_watch.assert_called_once()
+
+        next_popup = MagicMock()
+        self.cache.attach(next_popup)
+        failed_window.events.loaded.fire()
+        next_popup._on_loaded.assert_not_called()
+        self.assertIs(next_popup._window, self.windows[1])
+        self.windows[1].events.loaded.fire()
+        next_popup._on_loaded.assert_called_once()
+
     def test_later_attach_reuses_the_window_and_reloads_it(self):
         """A fresh document resets popup.js, whose init() cannot run twice."""
         first, second = MagicMock(), MagicMock()
@@ -1279,7 +1353,58 @@ class TestPopupWindowCache(unittest.TestCase):
         self.assertIs(second._window, self.windows[0])
         self.assertIs(second._host, self.host)
         self.windows[0].load_url.assert_called_once()
-        self.assertTrue(self.windows[0].load_url.call_args.args[0].endswith('popup.html'))
+        self.assertTrue(self.windows[0].load_url.call_args.args[0].partition('?')[0].endswith('popup.html'))
+
+    def test_reopens_get_fresh_hosts_when_required(self):
+        first, second = MagicMock(), MagicMock()
+        first_host, second_host = MagicMock(), MagicMock()
+        self.PopupHost.side_effect = (first_host, second_host)
+        self.cache.attach(first)
+        self.cache.release(first)
+
+        with patch('usage_monitor_for_claude.popup.FRESH_HOST_ON_OPEN', True):
+            self.cache.attach(second)
+
+        self.assertIs(first._host, first_host)
+        self.assertIs(second._host, second_host)
+        self.assertIs(second._window, first._window)
+
+    def test_navigation_failure_allows_the_next_click_to_create_a_window(self):
+        first = MagicMock()
+        self.cache.attach(first)
+        self.cache.release(first)
+        failed_window = self.windows[0]
+        failed_window.load_url.side_effect = RuntimeError('navigation failed')
+        destroyed = threading.Event()
+        failed_window.destroy.side_effect = destroyed.set
+
+        with patch('usage_monitor_for_claude.popup.OPEN_TIMEOUT', 3), \
+             patch.object(UsagePopup, '_dismiss_watch', lambda self: None), \
+             self.assertLogs('usage_monitor_for_claude.popup', level='WARNING') as logs:
+            UsagePopup(MagicMock(), self.cache)
+
+        self.assertTrue(destroyed.wait(1))
+        self.assertIn('navigation failed (RuntimeError)', logs.output[0])
+        self.assertIn('Restart the app', logs.output[0])
+        next_popup = MagicMock()
+        self.cache.attach(next_popup)
+        self.assertIs(next_popup._window, self.windows[1])
+
+    def test_old_document_height_cannot_resize_the_next_opening(self):
+        first, second = MagicMock(), MagicMock()
+        first._opening_id, second._opening_id = 1, 2
+        first._prepared = second._prepared = True
+        self.cache.attach(first)
+        api = self.webview.create_window.call_args.kwargs['js_api']
+        self.cache.release(first)
+        api.report_height(500, 1)
+        self.cache.attach(second)
+        api.report_height(500, 1)
+
+        first._apply_height.assert_not_called()
+        second._apply_height.assert_not_called()
+        api.report_height(520, 2)
+        second._apply_height.assert_called_once_with(520)
 
     def test_js_api_follows_the_current_popup(self):
         """The JS bridge was bound when the window was created and must now serve the new popup."""
@@ -1378,6 +1503,8 @@ class TestPopupWithWindowCache(unittest.TestCase):
         popup._shown = True
         popup._last_height = 0
         popup._closed = threading.Event()
+        popup._opening_finished = threading.Event()
+        popup._startup_lock = threading.Lock()
         popup._geometry_lock = threading.Lock()
         popup._window = MagicMock()
         popup._host = MagicMock()
@@ -1415,6 +1542,66 @@ class TestPopupWithWindowCache(unittest.TestCase):
         popup._host.apply_geometry.assert_not_called()
         popup._host.reveal.assert_not_called()
 
+    def test_already_revealed_pinned_popup_skips_the_startup_timeout(self):
+        cache = MagicMock()
+        visible = threading.Event()
+        popups = []
+
+        def attach(popup):
+            popups.append(popup)
+            popup._host = MagicMock()
+            popup._set_pinned(True)
+            popup._apply_height(450)
+            visible.set()
+
+        cache.attach.side_effect = attach
+        with patch('usage_monitor_for_claude.popup.OPEN_TIMEOUT', 0), \
+             patch.object(UsagePopup, '_dismiss_watch'), \
+             patch.object(UsagePopup, '_update_loop'), \
+             patch.object(UsagePopup, '_expire_open', autospec=True, side_effect=UsagePopup._expire_open) as expire:
+            worker = threading.Thread(target=UsagePopup, args=(MagicMock(), cache), daemon=True)
+            worker.start()
+            self.assertTrue(visible.wait(1))
+            popup = popups[0]
+            try:
+                self.assertTrue(worker.is_alive())
+                popup._host.reveal.assert_called_once()
+                popup._host.hide.assert_not_called()
+                popup._host.stop_watch.assert_not_called()
+                cache.discard.assert_not_called()
+            finally:
+                popup._close()
+                worker.join(1)
+            self.assertFalse(worker.is_alive())
+            expire.assert_not_called()
+
+    def test_timeout_wins_while_height_is_being_applied(self):
+        cache = MagicMock()
+        popup = self._popup(cache)
+        popup._shown = False
+        popup._pinned = False
+        in_geometry, resume = threading.Event(), threading.Event()
+
+        def apply_geometry(_height, *, keep_position):
+            in_geometry.set()
+            resume.wait(2)
+
+        popup._host.apply_geometry.side_effect = apply_geometry
+        worker = threading.Thread(target=popup._apply_height, args=(450,), daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(in_geometry.wait(1))
+            with self.assertLogs('usage_monitor_for_claude.popup', level='WARNING'):
+                popup._expire_open('did not become visible')
+        finally:
+            resume.set()
+            worker.join(1)
+
+        self.assertFalse(worker.is_alive())
+        cache.discard.assert_called_once_with(popup)
+        popup._host.reveal.assert_not_called()
+        self.assertTrue(popup._closed.is_set())
+
     def test_second_opening_reuses_the_window(self):
         """The constructor blocks until the popup closes, so each opening runs on its own thread."""
         windows = []
@@ -1425,7 +1612,8 @@ class TestPopupWithWindowCache(unittest.TestCase):
             return windows[-1]
 
         cache = PopupWindowCache()
-        with patch.object(UsagePopup, '_dismiss_watch', lambda self: None), \
+        with patch('usage_monitor_for_claude.popup.OPEN_TIMEOUT', None), \
+             patch.object(UsagePopup, '_dismiss_watch', lambda self: None), \
              patch('usage_monitor_for_claude.popup.PopupHost'), \
              patch('usage_monitor_for_claude.popup.webview') as mock_webview:
             mock_webview.create_window.side_effect = create_window
@@ -1467,11 +1655,11 @@ class TestNewWindowCache(unittest.TestCase):
         with patch('usage_monitor_for_claude.popup.REUSE_WINDOW', False):
             self.assertIsNone(new_window_cache())
 
-    def test_only_the_gtk_host_reuses_its_window(self):
-        """The Windows host creates and destroys a window for every opening."""
-        from usage_monitor_for_claude.platforms.popup import REUSE_WINDOW
+    def test_only_windows_prewarms_its_reused_window(self):
+        from usage_monitor_for_claude.platforms.popup import PREWARM_WINDOW, REUSE_WINDOW
 
-        self.assertEqual(REUSE_WINDOW, sys.platform != 'win32')
+        self.assertTrue(REUSE_WINDOW)
+        self.assertEqual(PREWARM_WINDOW, sys.platform == 'win32')
 
 
 # ---------------------------------------------------------------------------

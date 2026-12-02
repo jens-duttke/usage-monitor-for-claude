@@ -15,17 +15,24 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes
 import threading
+from pathlib import Path
+from time import monotonic_ns
 from typing import Any, Callable
 
-__all__ = ['REUSE_WINDOW', 'WINDOW_KWARGS', 'PopupHost', 'popup_url']
+__all__ = ['FRESH_HOST_ON_OPEN', 'OPEN_TIMEOUT', 'PREWARM_WINDOW', 'REUSE_WINDOW', 'WINDOW_KWARGS', 'PopupHost', 'popup_url', 'reload_popup']
 
 # Extra ``webview.create_window`` options for this platform.  A non-resizable
 # window is what keeps the frameless popup from being dragged by its edges.
 WINDOW_KWARGS = {'resizable': False, 'shadow': False}
 
-# Every opening creates and destroys its own window here; only the GTK host
-# can keep one alive between openings.
-REUSE_WINDOW = False
+# Keep a controller alive from startup. Creating new ones can fail with
+# RPC_E_DISCONNECTED after a WebView2 runtime update.
+REUSE_WINDOW = True
+PREWARM_WINDOW = True
+# Each opening owns its dismiss hooks and their message pump.
+FRESH_HOST_ON_OPEN = True
+# Seconds an opening may take to become visible before its window is discarded.
+OPEN_TIMEOUT = 15.0
 
 _BASELINE_DPI = 96
 _GWL_EXSTYLE = -20
@@ -62,12 +69,15 @@ ctypes.windll.user32.UnhookWinEvent.argtypes = [ctypes.wintypes.HANDLE]
 ctypes.windll.user32.UnhookWinEvent.restype = ctypes.wintypes.BOOL
 
 
-def popup_url(path: Any) -> str:
-    """Return the URL to load the popup document from.
-
-    WebView2 accepts a plain filesystem path.
-    """
+def popup_url(path: Path) -> str:
+    """Return the bundled popup path for pywebview's local server."""
     return str(path)
+
+
+def reload_popup(window: Any, path: Path) -> None:
+    """Navigate the existing controller to a new copy of the bundled document."""
+    # Reassigning the same URL through pywebview 6.2.1 can skip its loaded event.
+    window.load_url(f'{popup_url(path)}?open={monotonic_ns()}')
 
 
 class _MONITORINFO(ctypes.Structure):
@@ -116,6 +126,10 @@ class PopupHost:
         """Make the prepared window visible by dropping the layered style."""
         ex_style = ctypes.windll.user32.GetWindowLongW(self._hwnd, _GWL_EXSTYLE)
         ctypes.windll.user32.SetWindowLongW(self._hwnd, _GWL_EXSTYLE, ex_style & ~_WS_EX_LAYERED)
+
+    def hide(self) -> None:
+        """Hide the popup while keeping its WebView2 controller alive."""
+        self._window.hide()
 
     def apply_geometry(self, height: int, *, keep_position: bool) -> None:
         """Resize to *height* and, unless *keep_position*, move to the tray anchor.

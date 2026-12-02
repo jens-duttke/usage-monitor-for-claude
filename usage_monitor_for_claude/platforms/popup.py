@@ -13,8 +13,8 @@ from __future__ import annotations
 import sys
 
 if sys.platform == 'win32':
-    from .popup_win32 import REUSE_WINDOW, WINDOW_KWARGS, PopupHost, popup_url
+    from .popup_win32 import FRESH_HOST_ON_OPEN, OPEN_TIMEOUT, PREWARM_WINDOW, REUSE_WINDOW, WINDOW_KWARGS, PopupHost, popup_url, reload_popup
 else:
-    from .popup_linux import REUSE_WINDOW, WINDOW_KWARGS, PopupHost, popup_url
+    from .popup_linux import FRESH_HOST_ON_OPEN, OPEN_TIMEOUT, PREWARM_WINDOW, REUSE_WINDOW, WINDOW_KWARGS, PopupHost, popup_url, reload_popup
 
-__all__ = ['REUSE_WINDOW', 'WINDOW_KWARGS', 'PopupHost', 'popup_url']
+__all__ = ['FRESH_HOST_ON_OPEN', 'OPEN_TIMEOUT', 'PREWARM_WINDOW', 'REUSE_WINDOW', 'WINDOW_KWARGS', 'PopupHost', 'popup_url', 'reload_popup']

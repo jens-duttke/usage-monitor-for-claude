@@ -5,6 +5,7 @@ let textTimerId = null;
 let popupPinned = false;
 let compactHide = [];
 let lastData = null;
+let openingId = null;
 let refreshPending = false;
 
 /**
@@ -13,9 +14,11 @@ let refreshPending = false;
  * Called once by Python after the page loads.  Translations are set as
  * textContent on heading elements so the HTML file stays language-neutral.
  *
- * @param {object} config - { colors, t (translations), app_version, data (initial snapshot) }
+ * @param {object} config - { colors, t (translations), app_version, data (initial snapshot), opening_id }
+ * @param {number} config.opening_id - Identifies this opening in resize reports.
  */
 function init(config) {
+    openingId = config.opening_id;
     const s = document.documentElement.style;
     for (const [key, value] of Object.entries(config.colors)) {
         s.setProperty(`--${key.replaceAll('_', '-')}`, value);
@@ -634,6 +637,6 @@ function drawChart(svg, forecast) {
 new ResizeObserver(() => {
     const height = document.body.scrollHeight;
     if (window.pywebview?.api?.report_height) {
-        pywebview.api.report_height(height);
+        pywebview.api.report_height(height, openingId);
     }
 }).observe(document.body);

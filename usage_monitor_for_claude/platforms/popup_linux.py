@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
-__all__ = ['REUSE_WINDOW', 'WINDOW_KWARGS', 'PopupHost', 'popup_url']
+__all__ = ['FRESH_HOST_ON_OPEN', 'OPEN_TIMEOUT', 'PREWARM_WINDOW', 'REUSE_WINDOW', 'WINDOW_KWARGS', 'PopupHost', 'popup_url', 'reload_popup']
 
 # Extra ``webview.create_window`` options for this platform.  GTK ignores
 # ``resize()`` on a non-resizable window, so the content-driven height would
@@ -38,6 +39,12 @@ WINDOW_KWARGS = {'resizable': True}
 # ``destroy()`` does not stop them, so each destroyed window would hold about
 # 200 MB until the app quits.  See :class:`~usage_monitor_for_claude.popup.PopupWindowCache`.
 REUSE_WINDOW = True
+# WebKit does not need a controller before the first click.
+PREWARM_WINDOW = False
+# The GTK host owns its signal connections for the lifetime of the window.
+FRESH_HOST_ON_OPEN = False
+# No reveal deadline: the controller failure it recovers from is specific to WebView2.
+OPEN_TIMEOUT = None
 
 _MARGIN = 8
 
@@ -63,7 +70,7 @@ _KEY_ESCAPE = 0xFF1B
 _FOCUS_SETTLE_SECONDS = 0.5
 
 
-def popup_url(path: Any) -> str:
+def popup_url(path: Path) -> str:
     """Return the URL to load the popup document from.
 
     WebKitGTK needs a real ``file://`` URI - handed a bare path it silently
@@ -71,6 +78,11 @@ def popup_url(path: Any) -> str:
     a ReferenceError.
     """
     return path.as_uri()
+
+
+def reload_popup(window: Any, path: Path) -> None:
+    """Reload the bundled popup document in WebKit."""
+    window.load_url(popup_url(path))
 
 
 class PopupHost:
