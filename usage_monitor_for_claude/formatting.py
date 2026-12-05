@@ -20,6 +20,7 @@ from .settings import (
 __all__ = [
     'blocks_all_usage', 'divider_positions', 'elapsed_fraction', 'elapsed_pct', 'expand_popup_fields', 'field_period', 'fit_tooltip', 'format_clock',
     'format_credits', 'format_tooltip', 'is_active_quota', 'parse_field_name', 'popup_label', 'resolve_icon_fields', 'time_until', 'tooltip_label',
+    'uses_active_schedule',
 ]
 
 PERIOD_5H = 5 * 3600
@@ -295,8 +296,17 @@ def _popup_fallbacks(shown_fields: set[str], count: int, popup_fields: list[str]
     return fallbacks
 
 
-def _uses_active_schedule(period_seconds: int, field: str | None) -> bool:
-    """Choose scheduled pacing only for eligible long quota windows."""
+def uses_active_schedule(period_seconds: int, field: str | None) -> bool:
+    """Return True if a quota is paced by the ``active_schedule`` working hours.
+
+    Parameters
+    ----------
+    period_seconds : int
+        Length of the quota period in seconds - periods under a day always
+        keep wall-clock time.
+    field : str or None
+        Quota field matched against ``active_schedule_fields``.
+    """
     if not ACTIVE_SCHEDULE or period_seconds < 24 * 3600:
         return False
     if ACTIVE_SCHEDULE_FIELDS is None:
@@ -445,7 +455,7 @@ def elapsed_fraction(resets_at: str, period_seconds: int, field: str | None = No
         # subtracted - fail here instead of in every later call.
         reset - datetime.now(timezone.utc)
 
-        if _uses_active_schedule(period_seconds, field):
+        if uses_active_schedule(period_seconds, field):
             intervals, _ = _schedule_period(reset, period_seconds)
             total = _active_seconds(intervals, reset)
             if total > 0:
@@ -498,7 +508,7 @@ def divider_positions(resets_at: str, period_seconds: int, field: str | None = N
                 return []
             return [i / 5 for i in range(1, 5)]
 
-        if _uses_active_schedule(period_seconds, field):
+        if uses_active_schedule(period_seconds, field):
             intervals, starts = _schedule_period(reset_utc, period_seconds)
             total = _active_seconds(intervals, reset_utc)
             if total > 0:

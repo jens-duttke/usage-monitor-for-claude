@@ -201,6 +201,31 @@ class TestSuccessState(unittest.TestCase):
         self.assertEqual([pct for _, pct in cache.snapshot.history['seven_day']['samples']], [10.0, 12.0])
         self.assertEqual([pct for _, pct in first.history['seven_day']['samples']], [10.0])
 
+    @patch('usage_monitor_for_claude.cache.FORECAST_CHART', True)
+    def test_success_learns_activity_profile(self):
+        """The rise between two fetches lands in the activity profile of the snapshot."""
+        cache = _make_cache()
+        clock = [1_793_000_000.0]
+        resets_at = '2026-11-05T19:00:00+00:00'
+        with patch('usage_monitor_for_claude.cache.time.time', side_effect=lambda: clock[0]):
+            with patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 10.0, 'resets_at': resets_at}}):
+                cache.update()
+            clock[0] += 600
+            with patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 13.0, 'resets_at': resets_at}}):
+                cache.update()
+
+        profile = cache.snapshot.activity['seven_day']
+        self.assertAlmostEqual(sum(profile['usage']), 3.0)
+        self.assertAlmostEqual(sum(profile['seconds']), 600.0)
+
+    @patch('usage_monitor_for_claude.cache.FORECAST_CHART', True)
+    def test_restart_history_clears_activity_profile(self):
+        """After an account switch the previous account's rhythm no longer shapes the projection."""
+        cache = _make_cache()
+        cache._activity = {'seven_day': {'usage': (1.0,) * 24, 'seconds': (3600.0,) * 24}}
+        cache.restart_history()
+        self.assertEqual(cache.snapshot.activity, {})
+
     @patch('usage_monitor_for_claude.cache.FORECAST_CHART', False)
     @patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 10.0, 'resets_at': '2026-11-05T19:00:00+00:00'}})
     def test_no_readings_logged_without_forecast_chart(self, _mock):
@@ -208,6 +233,7 @@ class TestSuccessState(unittest.TestCase):
         cache = _make_cache()
         cache.update()
         self.assertEqual(cache.snapshot.history, {})
+        self.assertEqual(cache.snapshot.activity, {})
 
     @patch('usage_monitor_for_claude.cache.FORECAST_CHART', False)
     def test_restart_history_without_forecast_chart(self):
