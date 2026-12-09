@@ -65,8 +65,6 @@
     "extra_usage_balance": "{balance} disponível",
     "forecast_runs_out": "Neste ritmo: esgotado ~{when}",
     "forecast_at_reset": "Neste ritmo: ~{pct}% no reset",
-    "forecast_usual_runs_out": "Uso habitual: esgotado ~{when}",
-    "forecast_usual_at_reset": "Uso habitual: ~{pct}% no reset",
     "forecast_now": "Agora",
     "claude_code": "CLAUDE CODE",
     "changelog": "Changelog",

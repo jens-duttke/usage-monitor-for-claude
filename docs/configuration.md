@@ -172,9 +172,7 @@ Set `forecast_chart` to draw the quota on your tray icon as a chart in the detai
 }
 ```
 
-The chart shows your usage so far and, as a dashed line, where it is heading by the reset. The text below it says where that line ends: "Usual use: empty ~Mon", or "Usual use: ~72% at reset" if the quota lasts. It starts with "At this pace" instead while the line carries on your average pace so far. A session quota names a time instead of the day, rounded to the hour, or to the quarter hour if it is less than an hour away. This is an estimate, not a promise. A burst of usage can change it quickly.
-
-While the app runs, it learns how much of a quota you usually use in each hour of the day. Once it has seen a full day, the dashed line of a quota of a day or longer adds that usual amount for every hour left until the reset: it rises in the hours you usually use Claude and stays nearly flat in the others, such as the night. Until then, and again after each start of the app or a switch to another account, your average pace so far is carried on around the clock. If you set [working hours](#work-hour-pacing), the line carries your pace on through them instead.
+The chart shows your usage so far and, as a dashed line, your average pace carried on to the reset. The text below it says where that line ends: "At this pace: empty ~Mon", or "At this pace: ~72% at reset" if the quota lasts. A session quota names a time instead of the day, rounded to the hour, or to the quarter hour if it is less than an hour away. This is where the current pace leads, not a prediction. A burst of usage can change it quickly.
 
 The line is solid from the first reading after the app started, and dotted before that. A quota without a known period or without a running reset window keeps its bar.
 

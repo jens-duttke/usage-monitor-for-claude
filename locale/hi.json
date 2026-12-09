@@ -65,8 +65,6 @@
     "extra_usage_balance": "{balance} उपलब्ध",
     "forecast_runs_out": "इस गति से: ~{when} तक समाप्त",
     "forecast_at_reset": "इस गति से: रीसेट पर ~{pct}%",
-    "forecast_usual_runs_out": "सामान्य उपयोग: ~{when} तक समाप्त",
-    "forecast_usual_at_reset": "सामान्य उपयोग: रीसेट पर ~{pct}%",
     "forecast_now": "अभी",
     "claude_code": "CLAUDE CODE",
     "changelog": "Changelog",

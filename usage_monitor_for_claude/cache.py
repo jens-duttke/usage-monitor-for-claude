@@ -18,7 +18,7 @@ from typing import Any
 
 from .api import fetch_prepaid_credits, fetch_profile, fetch_usage, read_access_token
 from .claude_cli import RefreshResult, refresh_token
-from .forecast import record_activity, record_samples
+from .forecast import record_samples
 from .settings import FORECAST_CHART, MAX_BACKOFF, POLL_FAST, POLL_INTERVAL
 
 __all__ = ['CacheSnapshot', 'MANUAL_REFRESH_INTERVAL', 'RESET_BUFFER', 'UpdateResult', 'UsageCache', 'reset_offsets']
@@ -48,7 +48,6 @@ class CacheSnapshot:
     last_error: str | None
     version: int
     history: dict[str, dict[str, Any]] = field(default_factory=dict)
-    activity: dict[str, dict[str, tuple[float, ...]]] = field(default_factory=dict)
     manual_refresh_reason: str | None = None
     manual_refresh_retry_at: float | None = None
 
@@ -97,8 +96,6 @@ class UsageCache:
         # Readings of the current quota windows, kept in memory only and
         # recorded only while the forecast chart is enabled.
         self._history: dict[str, dict[str, Any]] = {}
-        # Hours of the day in which usage grew, learned from that log.
-        self._activity: dict[str, dict[str, tuple[float, ...]]] = {}
         self._last_success_time: float | None = None
         self._refreshing = False
         self._last_error: str | None = None
@@ -165,7 +162,6 @@ class UsageCache:
                 last_error=self._last_error,
                 version=self._version,
                 history=self._history,
-                activity=self._activity,
                 manual_refresh_reason=reason,
                 manual_refresh_retry_at=retry_at,
             )
@@ -482,10 +478,10 @@ class UsageCache:
             self._last_error = error
 
     def restart_history(self) -> None:
-        """Start the reading log and the activity profile over, after an account switch.
+        """Start the reading log over from the latest reading, after an account switch.
 
         Readings of the previous account must not continue into the new
-        account's curve, nor shape its projection.  A similar reset time and an equal or higher
+        account's curve.  A similar reset time and an equal or higher
         utilization look like the same window to ``record_samples()``.
         """
         if not FORECAST_CHART:
@@ -493,7 +489,6 @@ class UsageCache:
 
         with self._state_lock:
             self._history = record_samples({}, self._usage, self._last_success_time or time.time())
-            self._activity = {}
             self._version += 1
 
     def _record_success(self, data: dict[str, Any], token: str | None) -> None:
@@ -519,9 +514,7 @@ class UsageCache:
             # Reassigned, never mutated in place, like _usage below.  Only the
             # forecast chart reads the log, so without it nothing is recorded.
             if FORECAST_CHART:
-                previous_history = self._history
-                self._history = record_samples(previous_history, data, self._last_success_time)
-                self._activity = record_activity(self._activity, previous_history, self._history)
+                self._history = record_samples(self._history, data, self._last_success_time)
             self._rate_limit_until = 0
             self._last_failed_token = None
             self._usage = data

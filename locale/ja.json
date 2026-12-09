@@ -65,8 +65,6 @@
     "extra_usage_balance": "{balance} 利用可能",
     "forecast_runs_out": "このペースだと ~{when} に上限到達",
     "forecast_at_reset": "このペースだとリセット時に ~{pct}%",
-    "forecast_usual_runs_out": "いつもの使い方だと ~{when} に上限到達",
-    "forecast_usual_at_reset": "いつもの使い方だとリセット時に ~{pct}%",
     "forecast_now": "現在",
     "claude_code": "CLAUDE CODE",
     "changelog": "変更履歴",

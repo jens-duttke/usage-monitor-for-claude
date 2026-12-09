@@ -3,30 +3,25 @@ Forecast
 =========
 
 Pure functions behind the popup's usage forecast: an in-memory log of the
-readings seen while the app runs, a profile of how much usage usually grows
-in each hour of the day, and a projection from the current reading to the
-end of the quota window.
+readings seen while the app runs, and a projection of the current pace to
+the end of the quota window.
 
-Once the profile covers a day of readings, the rest of a quota window of a
-day or longer is projected from it: each remaining hour adds the usage that
-hour usually brings, so the night adds next to nothing and the working day
-adds what it usually does.  Before that - and with an active schedule, which
-states the working hours explicitly - the average pace of the window so far
-is carried on along the same elapsed-time scale as the popup's time marker
-(:func:`~usage_monitor_for_claude.formatting.elapsed_fraction`).  Nothing
-here is persisted: the log and the profile start empty on every launch.
+The projection uses the same elapsed-time scale as the popup's time marker
+(:func:`~usage_monitor_for_claude.formatting.elapsed_fraction`), so a quota
+is forecast to run out exactly when its bar is drawn in the warning color,
+and with an active schedule the projected line stays flat outside working
+hours.  Nothing here is persisted: the log starts empty on every launch.
 """
 from __future__ import annotations
 
-from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Iterator
+from typing import Any, Callable
 
-from .formatting import divider_positions, elapsed_fraction, field_period, format_clock, is_active_quota, uses_active_schedule
+from .formatting import divider_positions, elapsed_fraction, field_period, format_clock, is_active_quota
 from .i18n import T
 from .settings import TIME_FORMAT
 
-__all__ = ['MAX_SAMPLES', 'record_activity', 'record_samples', 'usage_forecast']
+__all__ = ['MAX_SAMPLES', 'record_samples', 'usage_forecast']
 
 # Readings kept per quota - more than a week of polls at the normal cadence,
 # since unchanged readings collapse into the ends of a flat run.
@@ -49,24 +44,6 @@ _BISECTION_STEPS = 40
 # when it is less than an hour away and a full hour would be too coarse.
 _ROUNDING_STEP = timedelta(hours=1)
 _NEAR_ROUNDING_STEP = timedelta(minutes=15)
-
-# A rise between two readings further apart than this cannot be placed in an
-# hour - the app was not running, or the machine slept - so it is skipped.
-# Polling while the user is away stays well below it.
-_MAX_SPREAD_SECONDS = 2 * 3600
-
-# The activity profile replaces the wall clock only after this much observed
-# time, so a single burst does not decide the shape of the whole week.
-_MIN_OBSERVED_SECONDS = 24 * 3600
-
-# Shorter quota windows (the five-hour session) keep wall-clock pacing, like
-# the active schedule, so they neither record nor read a profile.
-_MIN_PROFILE_PERIOD = 24 * 3600
-
-# Every hour of the day starts with this much observed time at the average
-# rate, so an hour seen idle once still counts for something and a rarely
-# seen hour stays close to the average.
-_PRIOR_SECONDS = 3600
 
 
 def record_samples(history: dict[str, dict[str, Any]], usage: dict[str, Any], now: float) -> dict[str, dict[str, Any]]:
@@ -121,80 +98,15 @@ def record_samples(history: dict[str, dict[str, Any]], usage: dict[str, Any], no
     return result
 
 
-def record_activity(
-    activity: dict[str, dict[str, tuple[float, ...]]], previous: dict[str, dict[str, Any]], history: dict[str, dict[str, Any]],
-) -> dict[str, dict[str, tuple[float, ...]]]:
-    """Return *activity* extended by the readings :func:`record_samples` just logged.
-
-    For each quota, the time between its last two readings and the rise in
-    utilization over it are spread evenly over the local hours of the day
-    they cover.  The profile outlives quota windows, so it keeps learning
-    week after week while the app runs.  A drop (a reset or an account
-    switch) adds nothing, and a rise across a gap longer than
-    ``_MAX_SPREAD_SECONDS`` is skipped because its hour is unknown - a gap
-    without a rise still counts as observed idle time.  Quotas with a period
-    under a day get no profile, since their projection never reads one.
-
-    Parameters
-    ----------
-    activity : dict
-        Previous result of this function (``{}`` initially).  Not modified.
-    previous : dict
-        Reading log before the latest reading.
-    history : dict
-        Reading log including the latest reading.
-
-    Returns
-    -------
-    dict
-        ``{field: {'usage': tuple, 'seconds': tuple}}`` - utilization points
-        gained and seconds observed in each of the 24 local hours.
-    """
-    result = dict(activity)
-    for field, logged in history.items():
-        period = field_period(field)
-        if period is None or period < _MIN_PROFILE_PERIOD:
-            continue
-
-        before = previous.get(field)
-        if not before or not _same_window(before['resets_at'], logged['resets_at']):
-            continue
-
-        start, start_pct = before['samples'][-1]
-        end, end_pct = logged['samples'][-1]
-        span = end - start
-        rise = end_pct - start_pct
-        if span <= 0 or rise < 0 or (rise > 0 and span > _MAX_SPREAD_SECONDS):
-            continue
-
-        profile = activity.get(field) or {'usage': (0.0,) * 24, 'seconds': (0.0,) * 24}
-        gained, observed = list(profile['usage']), list(profile['seconds'])
-        for chunk_start, chunk_end, hour in _hour_chunks(start, end):
-            observed[hour] += chunk_end - chunk_start
-            gained[hour] += rise * (chunk_end - chunk_start) / span
-        result[field] = {'usage': tuple(gained), 'seconds': tuple(observed)}
-
-    return result
-
-
-def usage_forecast(
-    field: str, usage: dict[str, Any], history: dict[str, dict[str, Any]], now: datetime,
-    activity: dict[str, dict[str, tuple[float, ...]]] | None = None,
-) -> dict[str, Any] | None:
+def usage_forecast(field: str, usage: dict[str, Any], history: dict[str, dict[str, Any]], now: datetime) -> dict[str, Any] | None:
     """Build the popup's forecast chart for one quota.
 
-    With a learned activity profile, the usage still to come is the usual
-    usage of each remaining local hour, added to the current reading.
-    Otherwise - no profile yet, a session, or an active schedule - the
-    average pace of the window so far (the current utilization divided by
-    the elapsed share of the window) is carried on along the same scale.
-    Either way the projection gives the utilization at reset, or - when it
-    would pass 100% first - the time the quota runs out.  The summary names
-    which of the two estimates it states ("Usual use" or "At this pace"),
-    since the usual usage can differ widely from a window that runs ahead
-    of the time marker.  Usage comes in bursts, so it states the estimate
-    as an approximation; an exhausted quota has nothing left to project and
-    gets no summary.
+    The pace is the average over the window so far: the current utilization
+    divided by the elapsed share of the window.  Projected forward on the
+    same scale, it gives the utilization at reset, or - when it would pass
+    100% first - the time the quota runs out.  Usage comes in bursts, so the
+    summary states this as an approximation at the current pace; an exhausted
+    quota has nothing left to project and gets no summary.
 
     Parameters
     ----------
@@ -206,8 +118,6 @@ def usage_forecast(
         Readings logged by :func:`record_samples`.
     now : datetime
         Timezone-aware current time.
-    activity : dict or None
-        Hourly profile built by :func:`record_activity`.
 
     Returns
     -------
@@ -229,10 +139,6 @@ def usage_forecast(
     start = reset - timedelta(seconds=period)
     if not start <= now < reset:
         return None
-
-    usual_rates = _hourly_rates((activity or {}).get(field))
-    if period < _MIN_PROFILE_PERIOD or uses_active_schedule(period, field):
-        usual_rates = None
 
     pct = float(entry['utilization'])
 
@@ -263,34 +169,29 @@ def usage_forecast(
         'summary': '',
     }
 
-    if usual_rates is None and fraction_at(now) < _MIN_ELAPSED_FRACTION:
+    elapsed_now = fraction_at(now)
+    if elapsed_now < _MIN_ELAPSED_FRACTION:
         return forecast
 
     if pct >= 100:
         forecast['runs_out'] = True
         return forecast
 
-    expected_at = _expected_usage(pct, now, reset, fraction_at, usual_rates)
-    at_reset = expected_at(reset)
-    end = _run_out_time(expected_at, 100.0, now, reset) if at_reset > 100 else reset
+    rate = pct / elapsed_now
+    end = _run_out_time(fraction_at, 100 / rate, now, reset) if rate > 100 else reset
 
     projection = []
     span = (end - now).total_seconds()
     for step in range(_PROJECTION_STEPS + 1):
         when = now + timedelta(seconds=span * step / _PROJECTION_STEPS)
-        projection.append([wall_x(when), min(100.0, expected_at(when))])
+        projection.append([wall_x(when), min(100.0, rate * fraction_at(when))])
 
     forecast['projection'] = projection
     forecast['runs_out'] = end < reset
-    if usual_rates is not None:
-        runs_out_key, at_reset_key = 'forecast_usual_runs_out', 'forecast_usual_at_reset'
-    else:
-        runs_out_key, at_reset_key = 'forecast_runs_out', 'forecast_at_reset'
-
     if end < reset:
-        forecast['summary'] = T[runs_out_key].format(when=_approximate_time(end, period, now))
+        forecast['summary'] = T['forecast_runs_out'].format(when=_approximate_time(end, period, now))
     else:
-        forecast['summary'] = T[at_reset_key].format(pct=f'{min(100.0, at_reset):.0f}')
+        forecast['summary'] = T['forecast_at_reset'].format(pct=f'{min(100.0, rate):.0f}')
 
     return forecast
 
@@ -304,101 +205,17 @@ def _same_window(previous_reset: str, reset: str) -> bool:
         return False
 
 
-def _hour_chunks(start: float, end: float) -> Iterator[tuple[float, float, int]]:
-    """Split the span between two Unix times at local hour boundaries.
+def _run_out_time(fraction_at: Callable[[datetime], float], target: float, now: datetime, reset: datetime) -> datetime:
+    """Find the first instant between *now* and *reset* whose elapsed share reaches *target*.
 
-    Yields ``(chunk_start, chunk_end, local_hour)`` for each piece.
-    """
-    cursor = start
-    while cursor < end:
-        local = datetime.fromtimestamp(cursor, timezone.utc).astimezone()
-        next_hour = (local.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp()
-        chunk_end = min(end, next_hour)
-        yield cursor, chunk_end, local.hour
-        cursor = chunk_end
-
-
-def _hourly_rates(profile: dict[str, tuple[float, ...]] | None) -> list[float] | None:
-    """Return the usual utilization rate of each local hour, or None while the profile is too thin.
-
-    Each hour's rate is its gain over its observed time, both padded with
-    ``_PRIOR_SECONDS`` at the average rate - an hour seen idle many times
-    approaches zero, one barely seen stays near the average.  A profile
-    without any gain has no shape to follow.
-    """
-    if not profile:
-        return None
-
-    total_seconds = sum(profile['seconds'])
-    total_usage = sum(profile['usage'])
-    if total_seconds < _MIN_OBSERVED_SECONDS or total_usage <= 0:
-        return None
-
-    average = total_usage / total_seconds
-    rates = []
-    for gained, observed in zip(profile['usage'], profile['seconds']):
-        rates.append((gained + _PRIOR_SECONDS * average) / (observed + _PRIOR_SECONDS))
-
-    return rates
-
-
-def _expected_usage(
-    pct: float, now: datetime, reset: datetime, fraction_at: Callable[[datetime], float], usual_rates: list[float] | None,
-) -> Callable[[datetime], float]:
-    """Return the projected utilization at any instant between *now* and *reset*.
-
-    With *usual_rates* the current reading grows by the usual usage of the
-    hours still to come; without, the average pace so far carries on along
-    *fraction_at*, the elapsed share of the window.
-    """
-    if usual_rates is not None:
-        usual_since_now = _usual_usage(usual_rates, now, reset)
-        return lambda when: pct + usual_since_now(when)
-
-    rate = pct / fraction_at(now)
-
-    return lambda when: rate * fraction_at(when)
-
-
-def _usual_usage(rates: list[float], since: datetime, until: datetime) -> Callable[[datetime], float]:
-    """Return the usage the usual hourly rates add between *since* and any later instant up to *until*.
-
-    The usage is summed once per local hour of the span, so the returned
-    function only interpolates within one hour.  It never decreases, which
-    :func:`_run_out_time` relies on.
-    """
-    bounds = [since.timestamp()]
-    cumulative = [0.0]
-    for chunk_start, chunk_end, hour in _hour_chunks(since.timestamp(), until.timestamp()):
-        bounds.append(chunk_end)
-        cumulative.append(cumulative[-1] + rates[hour] * (chunk_end - chunk_start))
-
-    def usage_until(at: datetime) -> float:
-        moment = at.timestamp()
-        if moment <= bounds[0]:
-            return 0.0
-        if moment >= bounds[-1]:
-            return cumulative[-1]
-
-        index = bisect_right(bounds, moment) - 1
-        share = (moment - bounds[index]) / (bounds[index + 1] - bounds[index])
-
-        return cumulative[index] + share * (cumulative[index + 1] - cumulative[index])
-
-    return usage_until
-
-
-def _run_out_time(expected_at: Callable[[datetime], float], target: float, now: datetime, reset: datetime) -> datetime:
-    """Find the first instant between *now* and *reset* whose projected value reaches *target*.
-
-    The projection never decreases over time, so bisection converges; with
-    a schedule or a learned profile it settles on the end of the active time
-    that crosses the target, never inside a flat stretch.
+    The elapsed share never decreases over time, so bisection converges;
+    with a schedule it settles on the end of the working time that crosses
+    the target, never inside a flat off-hour stretch.
     """
     low, high = now, reset
     for _ in range(_BISECTION_STEPS):
         middle = low + (high - low) / 2
-        if expected_at(middle) >= target:
+        if fraction_at(middle) >= target:
             high = middle
         else:
             low = middle

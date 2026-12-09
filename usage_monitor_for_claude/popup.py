@@ -168,7 +168,7 @@ def _snapshot_to_dict(
                 'reset_text': time_until(resets_at) if resets_at else '',
                 'dividers': divider_positions(resets_at, period, field=field) if period else [],
                 'marker_rel': marker_rel,
-                'chart': usage_forecast(field, snap.usage, snap.history, now, snap.activity) if field == chart_field else None,
+                'chart': usage_forecast(field, snap.usage, snap.history, now) if field == chart_field else None,
             })
 
     # Extra usage
