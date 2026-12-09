@@ -6,6 +6,7 @@ Unit tests for record_samples(), record_activity() and usage_forecast().
 """
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -14,7 +15,7 @@ from usage_monitor_for_claude.forecast import (
     _MAX_SPREAD_SECONDS, MAX_SAMPLES, _approximate_time, _usual_usage, record_activity, record_samples, usage_forecast,
 )
 from usage_monitor_for_claude.formatting import PERIOD_5H, PERIOD_7D, format_clock
-from usage_monitor_for_claude.i18n import T
+from usage_monitor_for_claude.i18n import LOCALE_DIR, T
 from usage_monitor_for_claude.settings import TIME_FORMAT
 
 RESET = datetime(2026, 11, 5, 19, 0, tzinfo=timezone.utc)
@@ -474,8 +475,13 @@ class TestPatternForecast(unittest.TestCase):
 
     def test_usual_wording_differs_from_pace_wording(self):
         """Every locale tells the two estimates apart, so "Usual use: ~42%" is not read as this window's pace."""
-        self.assertNotEqual(T['forecast_usual_at_reset'], T['forecast_at_reset'])
-        self.assertNotEqual(T['forecast_usual_runs_out'], T['forecast_runs_out'])
+        locale_files = sorted(LOCALE_DIR.glob('*.json'))
+        self.assertTrue(locale_files)
+        for locale_file in locale_files:
+            translations = json.loads(locale_file.read_text(encoding='utf-8'))
+            with self.subTest(locale=locale_file.stem):
+                self.assertNotEqual(translations['forecast_usual_at_reset'], translations['forecast_at_reset'])
+                self.assertNotEqual(translations['forecast_usual_runs_out'], translations['forecast_runs_out'])
 
     def test_thin_profile_keeps_wall_clock(self):
         """Less than a day of observed time is not enough to shape the projection."""

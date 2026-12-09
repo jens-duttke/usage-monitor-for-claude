@@ -282,11 +282,15 @@ def usage_forecast(
 
     forecast['projection'] = projection
     forecast['runs_out'] = end < reset
-    wording = 'forecast_usual' if usual_rates is not None else 'forecast'
-    if end < reset:
-        forecast['summary'] = T[f'{wording}_runs_out'].format(when=_approximate_time(end, period, now))
+    if usual_rates is not None:
+        runs_out_key, at_reset_key = 'forecast_usual_runs_out', 'forecast_usual_at_reset'
     else:
-        forecast['summary'] = T[f'{wording}_at_reset'].format(pct=f'{min(100.0, at_reset):.0f}')
+        runs_out_key, at_reset_key = 'forecast_runs_out', 'forecast_at_reset'
+
+    if end < reset:
+        forecast['summary'] = T[runs_out_key].format(when=_approximate_time(end, period, now))
+    else:
+        forecast['summary'] = T[at_reset_key].format(pct=f'{min(100.0, at_reset):.0f}')
 
     return forecast
 
