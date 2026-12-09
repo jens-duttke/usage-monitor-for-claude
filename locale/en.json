@@ -57,6 +57,8 @@
     "extra_usage_balance": "{balance} available",
     "forecast_runs_out": "At this pace: empty ~{when}",
     "forecast_at_reset": "At this pace: ~{pct}% at reset",
+    "forecast_usual_runs_out": "Usual use: empty ~{when}",
+    "forecast_usual_at_reset": "Usual use: ~{pct}% at reset",
     "forecast_now": "Now",
     "claude_code": "CLAUDE CODE",
     "changelog": "Changelog",

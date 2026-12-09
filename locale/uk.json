@@ -65,6 +65,8 @@
     "extra_usage_balance": "Доступно {balance}",
     "forecast_runs_out": "За такого темпу: вичерпається ~{when}",
     "forecast_at_reset": "За такого темпу: ~{pct}% на момент скидання",
+    "forecast_usual_runs_out": "Зазвичай: вичерпається ~{when}",
+    "forecast_usual_at_reset": "Зазвичай: ~{pct}% на момент скидання",
     "forecast_now": "Зараз",
     "claude_code": "CLAUDE CODE",
     "changelog": "Список змін",

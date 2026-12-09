@@ -353,6 +353,19 @@ class TestRecordActivity(unittest.TestCase):
         self.assertAlmostEqual(sum(activity['seven_day']['seconds']), 3 * 3600)
         self.assertEqual(sum(activity['seven_day']['usage']), 0.0)
 
+    def test_session_gets_no_profile(self):
+        """The five-hour session keeps wall-clock pacing, so recording a profile for it would only hold dead state."""
+        reset = (RESET - timedelta(days=3)).isoformat()
+        previous = {'five_hour': {'resets_at': reset, 'samples': ((_local(10), 10.0),)}}
+        history = {'five_hour': {'resets_at': reset, 'samples': ((_local(10), 10.0), (_local(10, 30), 20.0))}}
+        self.assertEqual(record_activity({}, previous, history), {})
+
+    def test_unknown_period_gets_no_profile(self):
+        reset = (RESET - timedelta(days=3)).isoformat()
+        previous = {'iguana_necktie': {'resets_at': reset, 'samples': ((_local(10), 10.0),)}}
+        history = {'iguana_necktie': {'resets_at': reset, 'samples': ((_local(10), 10.0), (_local(10, 30), 20.0))}}
+        self.assertEqual(record_activity({}, previous, history), {})
+
     def test_zero_span_adds_nothing(self):
         self.assertEqual(record_activity({}, _log((_local(10), 10.0)), _log((_local(10), 11.0))), {})
 
@@ -424,7 +437,7 @@ class TestPatternForecast(unittest.TestCase):
         self.assertFalse(forecast['runs_out'])
         self.assertEqual(forecast['projection'][0], [2 / 7, 30.0])
         self.assertAlmostEqual(forecast['projection'][-1][1], 42.0, places=6)
-        self.assertEqual(forecast['summary'], T['forecast_at_reset'].format(pct='42'))
+        self.assertEqual(forecast['summary'], T['forecast_usual_at_reset'].format(pct='42'))
 
     def test_runs_out_at_usual_rate(self):
         """At a usual point per hour, 30% runs out 70 hours later."""
@@ -436,7 +449,7 @@ class TestPatternForecast(unittest.TestCase):
         self.assertAlmostEqual(end_x, (2 + 70 / 24) / 7, places=5)
         self.assertAlmostEqual(end_y, 100.0, places=4)
         day = T['weekdays'][(_at(2.0) + timedelta(hours=70)).astimezone().weekday()]
-        self.assertEqual(forecast['summary'], T['forecast_runs_out'].format(when=day))
+        self.assertEqual(forecast['summary'], T['forecast_usual_runs_out'].format(when=day))
 
     def test_projects_right_after_reset(self):
         """A learned profile needs no elapsed time of its own, so even the start of a window gets a projection."""
@@ -452,6 +465,17 @@ class TestPatternForecast(unittest.TestCase):
         late = usage_forecast('seven_day', {'seven_day': _weekly(30.0)}, {}, after_work, {'seven_day': DAY_PROFILE})
 
         self.assertGreater(_end_pct(early), _end_pct(late))
+
+    def test_fallback_keeps_pace_wording(self):
+        """Without a profile the summary still says "At this pace", which is then literally true."""
+        thin = {'usage': (1.0,) * 24, 'seconds': (60.0,) * 24}
+        forecast = usage_forecast('seven_day', {'seven_day': _weekly(20.0)}, {}, _at(3.5), {'seven_day': thin})
+        self.assertEqual(forecast['summary'], T['forecast_at_reset'].format(pct='40'))
+
+    def test_usual_wording_differs_from_pace_wording(self):
+        """Every locale tells the two estimates apart, so "Usual use: ~42%" is not read as this window's pace."""
+        self.assertNotEqual(T['forecast_usual_at_reset'], T['forecast_at_reset'])
+        self.assertNotEqual(T['forecast_usual_runs_out'], T['forecast_runs_out'])
 
     def test_thin_profile_keeps_wall_clock(self):
         """Less than a day of observed time is not enough to shape the projection."""

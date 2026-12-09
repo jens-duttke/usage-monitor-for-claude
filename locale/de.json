@@ -65,6 +65,8 @@
     "extra_usage_balance": "{balance} verfügbar",
     "forecast_runs_out": "Bei diesem Tempo: leer ~{when}",
     "forecast_at_reset": "Bei diesem Tempo: ~{pct}% beim Reset",
+    "forecast_usual_runs_out": "Übliche Nutzung: leer ~{when}",
+    "forecast_usual_at_reset": "Übliche Nutzung: ~{pct}% beim Reset",
     "forecast_now": "Jetzt",
     "claude_code": "CLAUDE CODE",
     "changelog": "Changelog",

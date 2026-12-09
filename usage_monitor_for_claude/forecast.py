@@ -59,6 +59,10 @@ _MAX_SPREAD_SECONDS = 2 * 3600
 # time, so a single burst does not decide the shape of the whole week.
 _MIN_OBSERVED_SECONDS = 24 * 3600
 
+# Shorter quota windows (the five-hour session) keep wall-clock pacing, like
+# the active schedule, so they neither record nor read a profile.
+_MIN_PROFILE_PERIOD = 24 * 3600
+
 # Every hour of the day starts with this much observed time at the average
 # rate, so an hour seen idle once still counts for something and a rarely
 # seen hour stays close to the average.
@@ -128,7 +132,8 @@ def record_activity(
     week after week while the app runs.  A drop (a reset or an account
     switch) adds nothing, and a rise across a gap longer than
     ``_MAX_SPREAD_SECONDS`` is skipped because its hour is unknown - a gap
-    without a rise still counts as observed idle time.
+    without a rise still counts as observed idle time.  Quotas with a period
+    under a day get no profile, since their projection never reads one.
 
     Parameters
     ----------
@@ -147,6 +152,10 @@ def record_activity(
     """
     result = dict(activity)
     for field, logged in history.items():
+        period = field_period(field)
+        if period is None or period < _MIN_PROFILE_PERIOD:
+            continue
+
         before = previous.get(field)
         if not before or not _same_window(before['resets_at'], logged['resets_at']):
             continue
@@ -180,9 +189,12 @@ def usage_forecast(
     average pace of the window so far (the current utilization divided by
     the elapsed share of the window) is carried on along the same scale.
     Either way the projection gives the utilization at reset, or - when it
-    would pass 100% first - the time the quota runs out.  Usage comes in
-    bursts, so the summary states this as an approximation; an exhausted
-    quota has nothing left to project and gets no summary.
+    would pass 100% first - the time the quota runs out.  The summary names
+    which of the two estimates it states ("Usual use" or "At this pace"),
+    since the usual usage can differ widely from a window that runs ahead
+    of the time marker.  Usage comes in bursts, so it states the estimate
+    as an approximation; an exhausted quota has nothing left to project and
+    gets no summary.
 
     Parameters
     ----------
@@ -219,7 +231,7 @@ def usage_forecast(
         return None
 
     usual_rates = _hourly_rates((activity or {}).get(field))
-    if period < 24 * 3600 or uses_active_schedule(period, field):
+    if period < _MIN_PROFILE_PERIOD or uses_active_schedule(period, field):
         usual_rates = None
 
     pct = float(entry['utilization'])
@@ -270,10 +282,11 @@ def usage_forecast(
 
     forecast['projection'] = projection
     forecast['runs_out'] = end < reset
+    wording = 'forecast_usual' if usual_rates is not None else 'forecast'
     if end < reset:
-        forecast['summary'] = T['forecast_runs_out'].format(when=_approximate_time(end, period, now))
+        forecast['summary'] = T[f'{wording}_runs_out'].format(when=_approximate_time(end, period, now))
     else:
-        forecast['summary'] = T['forecast_at_reset'].format(pct=f'{min(100.0, at_reset):.0f}')
+        forecast['summary'] = T[f'{wording}_at_reset'].format(pct=f'{min(100.0, at_reset):.0f}')
 
     return forecast
 

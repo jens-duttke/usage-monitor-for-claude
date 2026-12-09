@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The [forecast chart](docs/configuration.md#forecast-chart) learns how much you usually use in each hour of the day and projects the rest of the window from that - a weekly quota is no longer forecast to keep growing through the night as if you worked around the clock (thanks to [@VictorZakharov](https://github.com/VictorZakharov) for the contribution)
+- The [forecast chart](docs/configuration.md#forecast-chart) learns how much you usually use in each hour of the day and projects the rest of the window from that, with a note such as "Usual use: ~72% at reset" - a weekly quota is no longer forecast to keep growing through the night as if you worked around the clock (thanks to [@VictorZakharov](https://github.com/VictorZakharov) for the contribution)
 
 ### Fixed
 
