@@ -391,8 +391,18 @@ class UsageMonitorForClaude:
     # Tray rendering
 
     def _render_tray(self) -> None:
-        """Re-render tray icon and tooltip from current state."""
+        """Re-render tray icon and tooltip from current state.
+
+        During a 429 backoff the last successful numbers stay in the tray,
+        and the tooltip names the time they are from - the rate limit says
+        nothing about the quotas, unlike the other errors.
+        """
         data = self._last_response
+        stale_since = None
+        if data.get('rate_limited') and self.cache.usage:
+            data = self.cache.usage
+            stale_since = self.cache.last_success_time
+
         if 'error' in data:
             self.icon.icon = create_status_image('C!' if data.get('auth_error') else '!', self._light_taskbar)
         else:
@@ -424,7 +434,7 @@ class UsageMonitorForClaude:
                 extra_usage_available=extra_usage_available,
                 top_blocks_all=blocks_all_usage(top_field, top_entry), bottom_blocks_all=blocks_all_usage(bottom_field, bottom_entry),
             )
-        self.icon.title = fit_tooltip(self._tooltip_prefix + format_tooltip(data), TOOLTIP_MAX_LENGTH)
+        self.icon.title = fit_tooltip(self._tooltip_prefix + format_tooltip(data, stale_since=stale_since), TOOLTIP_MAX_LENGTH)
 
     def _on_theme_changed(self) -> None:
         """Re-render the tray icon when the Windows theme changes."""
@@ -984,15 +994,13 @@ class UsageMonitorForClaude:
     def _polling_throttled(self) -> bool:
         """Return whether polling runs on the reduced away cadence.
 
-        An open popup holds the normal cadence: its numbers are on screen and
-        would go stale in front of the user, however long ago the last mouse
-        move was.  A covered screen overrides that - nobody reads a popup
-        behind the lock screen or a screensaver.
+        An open popup does not hold the normal cadence on its own: a pinned
+        popup stays on screen while nobody is at the machine, and every poll
+        counts against the per-account rate limit.  The idle time decides, as
+        it does for a presence status.  A covered screen throttles as well -
+        nobody reads anything behind the lock screen or a screensaver.
         """
-        if self._popup_open and not self._screen_hidden():
-            return False
-
-        return self._is_user_away()
+        return self._screen_hidden() or self._is_user_away()
 
     def poll_loop(self) -> None:
         """Poll the API in a loop with adaptive intervals.

@@ -7,6 +7,7 @@ fetch_prepaid_credits().
 """
 from __future__ import annotations
 
+import importlib
 import json
 import unittest
 from tempfile import TemporaryDirectory
@@ -451,6 +452,16 @@ def _http_error_response(status_code):
     return resp
 
 
+def _prepaid_unavailable() -> type[Exception]:
+    """Return PrepaidCreditsUnavailable from the live module.
+
+    The TestClaudeConfigDir tests reload the api module, which defines the class
+    anew; the function raises the class of the module as it is now, so a
+    reference imported at the top of this file would no longer match.
+    """
+    return importlib.import_module('usage_monitor_for_claude.api').PrepaidCreditsUnavailable
+
+
 class TestFetchPrepaidCredits(unittest.TestCase):
     """Tests for fetch_prepaid_credits()."""
 
@@ -530,9 +541,9 @@ class TestFetchPrepaidCredits(unittest.TestCase):
 
     @patch('usage_monitor_for_claude.api.requests.get')
     @patch('usage_monitor_for_claude.api.api_headers', return_value={'Authorization': 'Bearer test'})
-    def test_http_errors_return_none(self, _mock_headers, mock_get):
-        """HTTP 401, 429 and 500 all return None without raising."""
-        for code in (401, 429, 500):
+    def test_http_errors_with_an_answer_return_none(self, _mock_headers, mock_get):
+        """HTTP 401, 403 and 404 return None without raising - there is no balance to show."""
+        for code in (401, 403, 404):
             with self.subTest(code=code):
                 mock_get.return_value = _http_error_response(code)
 
@@ -540,12 +551,26 @@ class TestFetchPrepaidCredits(unittest.TestCase):
 
     @patch('usage_monitor_for_claude.api.requests.get')
     @patch('usage_monitor_for_claude.api.api_headers', return_value={'Authorization': 'Bearer test'})
-    def test_connection_error_returns_none(self, _mock_headers, mock_get):
-        """A connection error returns None without raising."""
-        import requests
-        mock_get.side_effect = requests.ConnectionError()
+    def test_rate_limit_and_server_errors_raise_unavailable(self, _mock_headers, mock_get):
+        """HTTP 429 and 5xx say nothing about the balance, so the caller can keep the last one."""
+        for code in (429, 500, 503, 599):
+            with self.subTest(code=code):
+                mock_get.return_value = _http_error_response(code)
 
-        self.assertIsNone(fetch_prepaid_credits(_ORG_UUID))
+                with self.assertRaises(_prepaid_unavailable()):
+                    fetch_prepaid_credits(_ORG_UUID)
+
+    @patch('usage_monitor_for_claude.api.requests.get')
+    @patch('usage_monitor_for_claude.api.api_headers', return_value={'Authorization': 'Bearer test'})
+    def test_connection_error_and_timeout_raise_unavailable(self, _mock_headers, mock_get):
+        """No connection and a timeout raise PrepaidCreditsUnavailable."""
+        import requests
+        for error in (requests.ConnectionError(), requests.ConnectTimeout(), requests.ReadTimeout()):
+            with self.subTest(error=type(error).__name__):
+                mock_get.side_effect = error
+
+                with self.assertRaises(_prepaid_unavailable()):
+                    fetch_prepaid_credits(_ORG_UUID)
 
     @patch('usage_monitor_for_claude.api.requests.get')
     @patch('usage_monitor_for_claude.api.api_headers', return_value={'Authorization': 'Bearer test'})

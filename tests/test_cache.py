@@ -13,7 +13,10 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from usage_monitor_for_claude.cache import CacheSnapshot, UpdateResult, UsageCache, _profile_log_summary, reset_offsets
+from usage_monitor_for_claude.api import PrepaidCreditsUnavailable
+from usage_monitor_for_claude.cache import (
+    MAX_RETRY_AFTER, PREPAID_INTERVAL, CacheSnapshot, UpdateResult, UsageCache, _profile_log_summary, reset_offsets,
+)
 from usage_monitor_for_claude.claude_cli import RefreshResult
 
 _SUCCESS_DATA = {'five_hour': {'utilization': 42.0}}
@@ -168,14 +171,14 @@ class TestCooldownBehavior(unittest.TestCase):
     @patch('usage_monitor_for_claude.cache.time')
     def test_backward_clock_jump_caps_rate_limit_backoff(self, mock_time, _mock_fetch):
         """After a backward clock jump, the remaining 429 backoff is capped to
-        MAX_BACKOFF instead of lasting until the pre-jump timestamp."""
+        the longest honored Retry-After instead of lasting until the pre-jump timestamp."""
         cache = _make_cache()
-        cache._rate_limit_until = 10000.0
+        cache._rate_limit_until = 20000.0
 
         mock_time.time.return_value = 5000.0
         cache.update()
 
-        self.assertLessEqual(cache._rate_limit_until - 5000.0, 900)
+        self.assertLessEqual(cache._rate_limit_until - 5000.0, MAX_RETRY_AFTER)
 
 
 # ---------------------------------------------------------------------------
@@ -531,18 +534,52 @@ class TestRateLimitGuard(unittest.TestCase):
 
     @patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'error': 'HTTP 429', 'rate_limited': True, 'retry_after': 86400})
     @patch('usage_monitor_for_claude.cache.time')
-    def test_retry_after_capped_by_max_backoff(self, mock_time, mock_fetch):
-        """Unreasonably large retry_after is capped to MAX_BACKOFF (900s)."""
+    def test_retry_after_capped_by_max_retry_after(self, mock_time, mock_fetch):
+        """Unreasonably large retry_after is capped to MAX_RETRY_AFTER (one hour)."""
         cache = _make_cache()
         mock_time.time.return_value = 1000.0
         cache.update()
         mock_fetch.reset_mock()
 
-        # At 901s: past MAX_BACKOFF cap
-        mock_time.time.return_value = 1901.0
+        mock_time.time.return_value = 1000.0 + MAX_RETRY_AFTER - 1
+        self.assertIsNone(cache.update().data)
+        mock_fetch.assert_not_called()
+
+        mock_time.time.return_value = 1000.0 + MAX_RETRY_AFTER + 1
         mock_fetch.return_value = _SUCCESS_DATA
         result = cache.update()
         self.assertIsNotNone(result.data)
+
+    @patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'error': 'HTTP 429', 'rate_limited': True, 'retry_after': 3598})
+    @patch('usage_monitor_for_claude.cache.time')
+    def test_retry_after_beyond_max_backoff_is_honored(self, mock_time, mock_fetch):
+        """A one-hour lockout is waited out in one go instead of retried every MAX_BACKOFF (900s)."""
+        cache = _make_cache()
+        mock_time.time.return_value = 1000.0
+        cache.update()
+        mock_fetch.reset_mock()
+
+        for elapsed in (901, 1801, 2701, 3597):
+            with self.subTest(elapsed=elapsed):
+                mock_time.time.return_value = 1000.0 + elapsed
+                self.assertIsNone(cache.update().data)
+        mock_fetch.assert_not_called()
+        self.assertAlmostEqual(cache.rate_limit_remaining, 1.0)
+
+        mock_time.time.return_value = 1000.0 + 3599
+        mock_fetch.return_value = _SUCCESS_DATA
+        self.assertIsNotNone(cache.update().data)
+
+    @patch('usage_monitor_for_claude.cache.MAX_BACKOFF', 7200)
+    @patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'error': 'HTTP 429', 'rate_limited': True, 'retry_after': 86400})
+    @patch('usage_monitor_for_claude.cache.time')
+    def test_larger_max_backoff_setting_raises_the_retry_after_cap(self, mock_time, _mock_fetch):
+        """A max_backoff configured above one hour is never lowered by MAX_RETRY_AFTER."""
+        cache = _make_cache()
+        mock_time.time.return_value = 1000.0
+        cache.update()
+
+        self.assertEqual(cache.rate_limit_remaining, 7200)
 
     @patch('usage_monitor_for_claude.cache.fetch_usage')
     @patch('usage_monitor_for_claude.cache.time')
@@ -1176,6 +1213,52 @@ class TestPrepaidBalance(unittest.TestCase):
         self.assertIsNone(cache.prepaid)
         mock_prepaid.assert_called_once()
 
+    @patch('usage_monitor_for_claude.cache.fetch_prepaid_credits', side_effect=PrepaidCreditsUnavailable())
+    @patch('usage_monitor_for_claude.cache.read_access_token', return_value='tok')
+    @patch('usage_monitor_for_claude.cache.fetch_usage', return_value=_EXTRA_USAGE_DATA)
+    def test_failed_read_keeps_last_balance(self, _mock_fetch, _mock_token, mock_prepaid):
+        """A read that fails without an answer (429, server error, no connection) keeps the balance on screen."""
+        cache = _make_cache()
+        cache._profile = _ORG_PROFILE
+        cache._prepaid = _PREPAID_BALANCE
+        cache._prepaid_token = 'tok'
+
+        result = cache.update(with_prepaid=True)
+
+        self.assertEqual(cache.prepaid, _PREPAID_BALANCE)
+        self.assertEqual(result.data, _EXTRA_USAGE_DATA)
+        mock_prepaid.assert_called_once()
+
+    @patch('usage_monitor_for_claude.cache.time')
+    @patch('usage_monitor_for_claude.cache.fetch_prepaid_credits', side_effect=PrepaidCreditsUnavailable())
+    @patch('usage_monitor_for_claude.cache.read_access_token', return_value='tok')
+    @patch('usage_monitor_for_claude.cache.fetch_usage', return_value=_EXTRA_USAGE_DATA)
+    def test_failed_read_waits_a_full_interval(self, _mock_fetch, _mock_token, mock_prepaid, mock_time):
+        """A failed read is not retried with the next usage fetch - it counts against the rate limit too."""
+        cache = _make_cache()
+        cache._profile = _ORG_PROFILE
+        mock_time.time.return_value = 1000.0
+        cache.update(with_prepaid=True)
+
+        mock_time.time.return_value = 1000.0 + 121  # > POLL_FAST (120s)
+        cache.update(with_prepaid=True)
+
+        mock_prepaid.assert_called_once()
+
+    @patch('usage_monitor_for_claude.cache.fetch_prepaid_credits', side_effect=PrepaidCreditsUnavailable())
+    @patch('usage_monitor_for_claude.cache.read_access_token', return_value='tok-b')
+    @patch('usage_monitor_for_claude.cache.fetch_usage', return_value=_EXTRA_USAGE_DATA)
+    def test_failed_read_does_not_keep_another_tokens_balance(self, _mock_fetch, _mock_token, _mock_prepaid):
+        """A balance read with another token may belong to another account and is not carried over."""
+        cache = _make_cache()
+        cache._profile = _ORG_PROFILE
+        cache._prepaid = _PREPAID_BALANCE
+        cache._prepaid_token = 'tok-a'
+
+        cache.update(with_prepaid=True)
+
+        self.assertIsNone(cache.prepaid)
+
     @patch('usage_monitor_for_claude.cache.fetch_prepaid_credits', return_value=_PREPAID_BALANCE)
     @patch('usage_monitor_for_claude.cache.fetch_usage', return_value=_ERROR_DATA)
     def test_failed_usage_fetch_skips_balance(self, _mock_fetch, mock_prepaid):
@@ -1306,13 +1389,19 @@ class TestPrepaidBalance(unittest.TestCase):
     @patch('usage_monitor_for_claude.cache.read_access_token', return_value='tok')
     @patch('usage_monitor_for_claude.cache.fetch_usage', return_value=_EXTRA_USAGE_DATA)
     def test_update_after_balance_cooldown_reads_again(self, _mock_fetch, _mock_token, mock_prepaid, mock_time):
-        """An open popup gets a fresh balance with every usage fetch once POLL_FAST has passed."""
+        """An open popup reads the balance with a usage fetch only once PREPAID_INTERVAL has passed."""
         cache = _make_cache()
         cache._profile = _ORG_PROFILE
         mock_time.time.return_value = 1000.0
         cache.update(with_prepaid=True)
 
-        mock_time.time.return_value = 1121.0
+        # Usage fetches at the fast cadence within the interval leave the balance alone.
+        for offset in range(121, PREPAID_INTERVAL, 121):
+            mock_time.time.return_value = 1000.0 + offset
+            cache.update(with_prepaid=True)
+        self.assertEqual(mock_prepaid.call_count, 1)
+
+        mock_time.time.return_value = 1000.0 + PREPAID_INTERVAL + 121
         cache.update(with_prepaid=True)
 
         self.assertEqual(mock_prepaid.call_count, 2)
@@ -1361,18 +1450,31 @@ class TestEnsurePrepaid(unittest.TestCase):
     @patch('usage_monitor_for_claude.cache.time')
     @patch('usage_monitor_for_claude.cache.fetch_prepaid_credits', return_value=_PREPAID_BALANCE)
     def test_within_cooldown_skips_request(self, mock_prepaid, mock_time):
-        """A second opening within POLL_FAST reuses the balance; the next one after it reads again."""
+        """A second opening within PREPAID_INTERVAL reuses the balance; the next one after it reads again."""
         cache = _cache_with_extra_usage()
         mock_time.time.return_value = 1000.0
         cache.ensure_prepaid()
 
-        mock_time.time.return_value = 1119.0
+        mock_time.time.return_value = 1000.0 + PREPAID_INTERVAL - 1
         cache.ensure_prepaid()
         self.assertEqual(mock_prepaid.call_count, 1)
 
-        mock_time.time.return_value = 1120.0
+        mock_time.time.return_value = 1000.0 + PREPAID_INTERVAL
         cache.ensure_prepaid()
         self.assertEqual(mock_prepaid.call_count, 2)
+
+    @patch('usage_monitor_for_claude.cache.fetch_prepaid_credits', side_effect=PrepaidCreditsUnavailable())
+    def test_failed_read_on_opening_keeps_last_balance(self, mock_prepaid):
+        """Opening the popup during a 429 on the balance endpoint still shows the balance read before."""
+        cache = _cache_with_extra_usage()
+        cache._prepaid = _PREPAID_BALANCE
+        cache._prepaid_token = 'tok'
+
+        cache.ensure_prepaid()
+
+        mock_prepaid.assert_called_once()
+        self.assertEqual(cache.prepaid, _PREPAID_BALANCE)
+        self.assertIsNotNone(cache._prepaid_read_at)
 
     @patch('usage_monitor_for_claude.cache.time')
     @patch('usage_monitor_for_claude.cache.fetch_prepaid_credits', return_value=_PREPAID_BALANCE)

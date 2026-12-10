@@ -3,6 +3,7 @@
     "menu_show": "Показати використання Claude",
     "menu_quick_action": "Виконати Quick Action",
     "tooltip_title": "Використання Claude",
+    "tooltip_rate_limited": "Ліміт запитів, дані на {time}",
     "account": "АКАУНТ",
     "usage": "ВИКОРИСТАННЯ",
     "email": "Email",

@@ -3,6 +3,7 @@
     "menu_show": "Mostrar uso de Claude",
     "menu_quick_action": "Ejecutar Quick Action",
     "tooltip_title": "Uso de Claude",
+    "tooltip_rate_limited": "Límite de solicitudes, datos de las {time}",
     "account": "CUENTA",
     "usage": "USO",
     "email": "Correo",

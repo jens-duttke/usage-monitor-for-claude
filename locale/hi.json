@@ -3,6 +3,7 @@
     "menu_show": "Claude उपयोग दिखाएं",
     "menu_quick_action": "Quick Action चलाएँ",
     "tooltip_title": "Claude उपयोग",
+    "tooltip_rate_limited": "अनुरोध सीमा, {time} का डेटा",
     "account": "खाता",
     "usage": "उपयोग",
     "email": "ईमेल",

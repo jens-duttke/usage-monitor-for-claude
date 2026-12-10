@@ -1305,6 +1305,34 @@ class TestFormatTooltip(unittest.TestCase):
         result = format_tooltip({'error': 'Connection failed'})
         self.assertEqual(result, 'Usage Monitor: Error\nConnection failed')
 
+    def test_stale_since_adds_line_below_title(self):
+        """Stale numbers name their time right below the title, so fit_tooltip() drops quota lines first."""
+        data = {'five_hour': {'utilization': 42.0, 'resets_at': '2026-11-05T19:00:00+00:00'}}
+        stale_since = datetime(2026, 11, 5, 18, 12).timestamp()
+        with (
+            patch('usage_monitor_for_claude.formatting.TOOLTIP_FIELDS', ['five_hour']),
+            patch('usage_monitor_for_claude.formatting.TIME_FORMAT', '24h'),
+        ):
+            result = format_tooltip(data, stale_since=stale_since)
+
+        self.assertEqual(result.split('\n'), [EN['tooltip_title'], EN['tooltip_rate_limited'].format(time='18:12'), '5h: 42%'])
+
+    def test_stale_since_follows_12h_clock(self):
+        data = {'five_hour': {'utilization': 42.0, 'resets_at': '2026-11-05T19:00:00+00:00'}}
+        stale_since = datetime(2026, 11, 5, 18, 12).timestamp()
+        with (
+            patch('usage_monitor_for_claude.formatting.TOOLTIP_FIELDS', ['five_hour']),
+            patch('usage_monitor_for_claude.formatting.TIME_FORMAT', '12h'),
+        ):
+            result = format_tooltip(data, stale_since=stale_since)
+
+        self.assertIn('6:12 PM', result.split('\n')[1])
+
+    def test_without_stale_since_no_extra_line(self):
+        data = {'five_hour': {'utilization': 42.0, 'resets_at': '2026-11-05T19:00:00+00:00'}}
+        with patch('usage_monitor_for_claude.formatting.TOOLTIP_FIELDS', ['five_hour']):
+            self.assertEqual(format_tooltip(data), f"{EN['tooltip_title']}\n5h: 42%")
+
     def test_auth_error(self):
         data = {'error': 'Unauthorized', 'auth_error': True}
         result = format_tooltip(data)
@@ -1509,6 +1537,24 @@ class TestTooltipMaxLength(unittest.TestCase):
 
                 self.assertEqual(tooltip.count('\n'), len(self.KNOWN_FIELDS))
                 self.assertLessEqual(len(tooltip), self.TOOLTIP_MAX, f"Locale '{locale_file.stem}' tooltip is {len(tooltip)} chars:\n{tooltip}")
+
+    def test_default_tooltip_with_stale_line_fits_in_every_locale(self):
+        """The default fields plus the rate-limit line, with the longest 12-hour time, fit without dropping a line."""
+        data = {field: {'utilization': 100.0, 'resets_at': '2026-11-05T19:00:00+00:00'} for field in ('five_hour', 'seven_day')}
+        stale_since = datetime(2026, 11, 5, 22, 59).timestamp()
+        for locale_file in sorted(LOCALE_DIR.glob('*.json')):
+            with self.subTest(locale=locale_file.stem):
+                locale_strings = json.loads(locale_file.read_text(encoding='utf-8'))
+                with (
+                    patch('usage_monitor_for_claude.formatting.T', locale_strings),
+                    patch('usage_monitor_for_claude.formatting.TOOLTIP_FIELDS', ['five_hour', 'seven_day']),
+                    patch('usage_monitor_for_claude.formatting.POPUP_FIELDS', ['*']),
+                    patch('usage_monitor_for_claude.formatting.TIME_FORMAT', '12h'),
+                ):
+                    tooltip = format_tooltip(data, stale_since=stale_since)
+
+                self.assertEqual(tooltip.count('\n'), 3)
+                self.assertLessEqual(len(tooltip.encode('utf-16-le')) // 2, self.TOOLTIP_MAX, tooltip)
 
 
 # ---------------------------------------------------------------------------

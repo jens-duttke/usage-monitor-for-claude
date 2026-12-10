@@ -3,6 +3,7 @@
     "menu_show": "顯示Claude用量",
     "menu_quick_action": "執行 Quick Action",
     "tooltip_title": "Claude用量",
+    "tooltip_rate_limited": "請求受限，資料截至 {time}",
     "account": "帳戶",
     "usage": "用量",
     "email": "電子郵件",

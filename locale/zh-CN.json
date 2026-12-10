@@ -3,6 +3,7 @@
     "menu_show": "显示Claude用量",
     "menu_quick_action": "运行 Quick Action",
     "tooltip_title": "Claude用量",
+    "tooltip_rate_limited": "请求受限，数据截至 {time}",
     "account": "账户",
     "usage": "用量",
     "email": "邮箱",

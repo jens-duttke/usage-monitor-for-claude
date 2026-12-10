@@ -279,8 +279,8 @@ Lets Claude Code and Claude Desktop ask the app how much of your quota is left. 
 | `poll_fast` | `120` | Seconds when usage is actively increasing. Also the minimum time between two manual refreshes |
 | `poll_fast_extra` | `2` | Extra fast polls after usage stops increasing |
 | `poll_error` | `30` | Seconds after a transient error (5xx, network). Rate-limit errors (429) use exponential backoff instead |
-| `max_backoff` | `900` | Maximum backoff in seconds for rate-limit errors (15 min) |
-| `idle_pause` | `300` | Seconds of inactivity before polling slows down to `idle_interval` (0 = disable). A locked workstation slows down immediately. An open detail popup keeps the normal cadence unless the lock screen or a screensaver covers it |
+| `max_backoff` | `900` | Maximum backoff in seconds for rate-limit errors (15 min). If the server names a longer wait, the app waits up to one hour |
+| `idle_pause` | `300` | Seconds of inactivity before polling slows down to `idle_interval` (0 = disable). A locked workstation or a running screensaver slows down immediately. This also applies while the detail popup is open or pinned |
 | `idle_interval` | `900` | Seconds between API updates while nobody is at the machine (15 min). Quota resets and account switches are still picked up as they happen |
 
 ## Language

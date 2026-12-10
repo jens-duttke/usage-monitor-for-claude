@@ -3,6 +3,7 @@
     "menu_show": "Claude使用状況を表示",
     "menu_quick_action": "Quick Action を実行",
     "tooltip_title": "Claude使用状況",
+    "tooltip_rate_limited": "リクエスト制限中、{time}時点のデータ",
     "account": "アカウント",
     "usage": "使用状況",
     "email": "メール",

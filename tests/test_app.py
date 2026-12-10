@@ -1221,6 +1221,47 @@ class TestRenderTray(unittest.TestCase):
 
         mock_status.assert_called_once_with('C!', False)
 
+    @patch('usage_monitor_for_claude.app.format_tooltip', return_value='stale tooltip')
+    @patch('usage_monitor_for_claude.app.create_status_image')
+    @patch('usage_monitor_for_claude.app.create_icon_image')
+    def test_rate_limit_keeps_last_numbers(self, mock_icon, mock_status, mock_tooltip):
+        """A 429 leaves the last successful numbers in the tray, and the tooltip names their time."""
+        last_usage = {'five_hour': {'utilization': 42.0}, 'seven_day': {'utilization': 10.0}}
+        self.app.cache._usage = last_usage
+        self.app.cache._last_success_time = 1234.0
+        self.app._last_response = {'error': 'API request failed (HTTP 429).', 'rate_limited': True}
+
+        self.app._render_tray()
+
+        mock_status.assert_not_called()
+        self.assertEqual(mock_icon.call_args.args[:2], (42.0, 10.0))
+        mock_tooltip.assert_called_once_with(last_usage, stale_since=1234.0)
+        self.assertEqual(self.app.icon.title, 'stale tooltip')
+
+    @patch('usage_monitor_for_claude.app.format_tooltip', return_value='Error')
+    @patch('usage_monitor_for_claude.app.create_status_image')
+    def test_rate_limit_without_earlier_data_renders_exclamation(self, mock_status, mock_tooltip):
+        """A 429 before the first successful fetch has no numbers to keep and shows the error."""
+        error = {'error': 'API request failed (HTTP 429).', 'rate_limited': True}
+        self.app._last_response = error
+
+        self.app._render_tray()
+
+        mock_status.assert_called_once_with('!', False)
+        mock_tooltip.assert_called_once_with(error, stale_since=None)
+
+    @patch('usage_monitor_for_claude.app.format_tooltip', return_value='Error')
+    @patch('usage_monitor_for_claude.app.create_status_image')
+    def test_other_errors_do_not_keep_last_numbers(self, mock_status, _tooltip):
+        """Only the rate limit keeps the numbers - a connection or server error still shows '!'."""
+        self.app.cache._usage = {'five_hour': {'utilization': 42.0}}
+        self.app.cache._last_success_time = 1234.0
+        self.app._last_response = {'error': 'server down'}
+
+        self.app._render_tray()
+
+        mock_status.assert_called_once_with('!', False)
+
     @patch('usage_monitor_for_claude.app.format_tooltip', return_value='tooltip')
     @patch('usage_monitor_for_claude.app.create_icon_image')
     def test_missing_utilization_defaults_to_zero(self, mock_icon, _tooltip):
@@ -2051,11 +2092,25 @@ class TestPollingThrottled(unittest.TestCase):
         with patch.object(self.app, '_is_user_away', return_value=True):
             self.assertTrue(self.app._polling_throttled())
 
-    def test_open_popup_overrides_idle(self):
-        """An open popup keeps the normal cadence however long the machine sat idle."""
+    def test_open_popup_with_present_user_not_throttled(self):
+        """An open popup in front of an active user keeps the normal cadence."""
+        self.app._popup_open = True
+        self.assertFalse(self.app._polling_throttled())
+
+    def test_open_popup_does_not_override_idle(self):
+        """A popup pinned on an unattended machine drops to the away cadence like the tray does."""
         self.app._popup_open = True
         with patch.object(self.app, '_is_user_away', return_value=True):
+            self.assertTrue(self.app._polling_throttled())
+
+    @patch('usage_monitor_for_claude.app.IDLE_PAUSE', 300)
+    def test_open_popup_throttled_after_idle_pause(self):
+        """The idle time decides with the popup open: below idle_pause normal, from it on throttled."""
+        self.app._popup_open = True
+        with patch('usage_monitor_for_claude.app.get_idle_seconds', return_value=299.0):
             self.assertFalse(self.app._polling_throttled())
+        with patch('usage_monitor_for_claude.app.get_idle_seconds', return_value=300.0):
+            self.assertTrue(self.app._polling_throttled())
 
     @patch('usage_monitor_for_claude.app.is_workstation_locked', return_value=True)
     def test_open_popup_behind_lock_screen_throttled(self, _locked):
@@ -2071,9 +2126,9 @@ class TestPollingThrottled(unittest.TestCase):
             self.assertTrue(self.app._polling_throttled())
 
     @patch('usage_monitor_for_claude.app.is_screensaver_running', return_value=True)
-    def test_screensaver_alone_does_not_throttle_present_user(self, _screensaver):
-        """A screensaver without an open popup still follows the idle decision."""
-        self.assertFalse(self.app._polling_throttled())
+    def test_screensaver_throttles_without_idle(self, _screensaver):
+        """A screensaver covers the tray too, so it throttles even when idle_pause has not been reached."""
+        self.assertTrue(self.app._polling_throttled())
 
 
 # ---------------------------------------------------------------------------

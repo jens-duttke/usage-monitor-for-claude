@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- During a rate limit (HTTP 429) the tray icon keeps showing your last numbers instead of "!", and its tooltip says what time they are from ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
+
+### Fixed
+
+- A detail popup pinned open no longer keeps the app polling every few minutes while nobody is at the computer. After `idle_pause`, or as soon as the screen is locked or a screensaver starts, it slows down like the tray does. This often ran into hour-long rate limits on its own ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
+- With the detail popup open, the prepaid credit balance is read at most every 15 minutes instead of with every update, which halves the requests of accounts with extra usage. A failed read keeps the last balance on screen instead of hiding it ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
+- After a rate limit, the app waits as long as the server asks, up to one hour, instead of retrying every 15 minutes with requests that could only fail ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
+
 [Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.27.1...HEAD)
 
 ## [1.27.1] - 2026-12-09

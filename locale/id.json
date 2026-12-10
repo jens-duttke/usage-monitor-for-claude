@@ -3,6 +3,7 @@
     "menu_show": "Tampilkan penggunaan Claude",
     "menu_quick_action": "Jalankan Quick Action",
     "tooltip_title": "Penggunaan Claude",
+    "tooltip_rate_limited": "Batas permintaan, data pukul {time}",
     "account": "AKUN",
     "usage": "PENGGUNAAN",
     "email": "Email",

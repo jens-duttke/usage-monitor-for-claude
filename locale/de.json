@@ -3,6 +3,7 @@
     "menu_show": "Claude-Nutzung anzeigen",
     "menu_quick_action": "Quick Action ausführen",
     "tooltip_title": "Claude-Nutzung",
+    "tooltip_rate_limited": "Rate-Limit, Stand {time}",
     "account": "KONTO",
     "usage": "NUTZUNG",
     "email": "E-Mail",

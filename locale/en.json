@@ -3,6 +3,7 @@
     "menu_show": "Show Claude Usage",
     "menu_quick_action": "Run Quick Action",
     "tooltip_title": "Claude Usage",
+    "tooltip_rate_limited": "Rate limited, values from {time}",
     "account": "ACCOUNT",
     "usage": "USAGE",
     "email": "Email",

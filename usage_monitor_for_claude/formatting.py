@@ -658,7 +658,7 @@ def format_credits(minor_units: float, currency: str | None = None, decimal_plac
         return f'{amount:.{places}f}'
 
 
-def format_tooltip(data: dict[str, Any]) -> str:
+def format_tooltip(data: dict[str, Any], *, stale_since: float | None = None) -> str:
     """Format usage data as short tooltip text.
 
     A field from ``tooltip_fields`` that is not an active quota gives up its
@@ -670,6 +670,10 @@ def format_tooltip(data: dict[str, Any]) -> str:
     ----------
     data : dict
         Raw API response dict, or an error dict with an ``'error'`` key.
+    stale_since : float or None
+        Epoch time of the usage data while newer data cannot be fetched
+        (rate limit).  Adds a line right below the title naming that time,
+        placed there so ``fit_tooltip()`` drops quota lines before it.
     """
     if 'error' in data:
         if data.get('auth_error'):
@@ -684,6 +688,8 @@ def format_tooltip(data: dict[str, Any]) -> str:
     fields += _popup_fallbacks(set(fields), len(TOOLTIP_FIELDS) - len(fields), POPUP_FIELDS, data)
 
     lines = [T['tooltip_title']]
+    if stale_since is not None:
+        lines.append(T['tooltip_rate_limited'].format(time=format_clock(datetime.fromtimestamp(stale_since), TIME_FORMAT == '24h')))
     for field in fields:
         lines.append(f"{tooltip_label(field)}: {data[field]['utilization']:.0f}%")
 

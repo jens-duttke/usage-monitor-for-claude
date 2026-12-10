@@ -16,12 +16,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from .api import fetch_prepaid_credits, fetch_profile, fetch_usage, read_access_token
+from .api import PrepaidCreditsUnavailable, fetch_prepaid_credits, fetch_profile, fetch_usage, read_access_token
 from .claude_cli import RefreshResult, refresh_token
 from .forecast import record_samples
 from .settings import FORECAST_CHART, MAX_BACKOFF, POLL_FAST, POLL_INTERVAL
 
-__all__ = ['CacheSnapshot', 'MANUAL_REFRESH_INTERVAL', 'RESET_BUFFER', 'UpdateResult', 'UsageCache', 'reset_offsets']
+__all__ = ['CacheSnapshot', 'MANUAL_REFRESH_INTERVAL', 'MAX_RETRY_AFTER', 'PREPAID_INTERVAL', 'RESET_BUFFER', 'UpdateResult', 'UsageCache', 'reset_offsets']
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,15 @@ RESET_BUFFER = 5
 # Seconds a manual refresh waits after the latest usage request finished, so a
 # double click does not send a second request.
 MANUAL_REFRESH_INTERVAL = 15
+
+# Seconds between two reads of the prepaid credit balance.  It changes only
+# when extra usage is spent or credits are bought, and every read is a request
+# against the same per-account rate limit as the usage fetch.
+PREPAID_INTERVAL = 15 * 60
+
+# Longest server ``Retry-After`` that is honored.  The usage endpoint answers a
+# 429 with a lockout of about an hour, and every request before it ends fails.
+MAX_RETRY_AFTER = 60 * 60
 
 _PLAN_LOG_KEYS = ('organization_type', 'rate_limit_tier', 'plan_display_name')
 
@@ -211,7 +220,7 @@ class UsageCache:
             log.info('fetch_profile -> %s', _profile_log_summary(profile))
 
     def ensure_prepaid(self) -> None:
-        """Read the prepaid credit balance unless it was read within ``POLL_FAST`` (thread-safe).
+        """Read the prepaid credit balance unless it was read within ``PREPAID_INTERVAL`` (thread-safe).
 
         Called when the popup opens.  The balance is shown nowhere else, so
         the background polling does not keep it current, and a popup whose
@@ -250,7 +259,7 @@ class UsageCache:
             reset window and both manual cooldowns. Retain rate-limit backoff.
         with_prepaid : bool
             When True, a successful fetch also reads the prepaid credit
-            balance, unless it was read within the last ``POLL_FAST``
+            balance, unless it was read within the last ``PREPAID_INTERVAL``
             seconds.  Set only while the popup is open, the one place the
             balance is shown, so polling in the background costs a single
             request per cycle.
@@ -314,8 +323,8 @@ class UsageCache:
         now = time.time()
         if self._last_success_time is not None and now < self._last_success_time:
             self._last_success_time = now - POLL_FAST
-        if self._rate_limit_until - now > MAX_BACKOFF:
-            self._rate_limit_until = now + MAX_BACKOFF
+        if self._rate_limit_until - now > _backoff_ceiling():
+            self._rate_limit_until = now + _backoff_ceiling()
 
         if not (force or manual) and self._last_success_time is not None and time.time() - self._last_success_time < POLL_FAST:
             log.debug('update skipped (cooldown, %.0fs remaining)', POLL_FAST - (time.time() - self._last_success_time))
@@ -402,7 +411,7 @@ class UsageCache:
         return UpdateResult(data=data, token=token_before)
 
     def _prepaid_due(self) -> bool:
-        """Whether the last balance read is ``POLL_FAST`` or more seconds old.
+        """Whether the last balance read is ``PREPAID_INTERVAL`` or more seconds old.
 
         A read timestamp in the future (backward clock jump) counts as due,
         so the cooldown cannot block reads until the clock catches up.
@@ -412,7 +421,7 @@ class UsageCache:
 
         elapsed = time.time() - self._prepaid_read_at
 
-        return not 0 <= elapsed < POLL_FAST
+        return not 0 <= elapsed < PREPAID_INTERVAL
 
     def _refresh_prepaid(self, usage: dict[str, Any], token: str | None) -> None:
         """Read and store the prepaid credit balance for the current organization.
@@ -420,8 +429,12 @@ class UsageCache:
         The caller holds ``_lock``.  Read only while extra usage is enabled,
         which the popup requires to render the balance at all, so an account
         that can never show it does not pay for reading it.  The balance is
-        supplementary: without a known organization uuid, or on any failure,
-        it is None and the usage result is unaffected.
+        supplementary: without a known organization uuid, or when the read
+        returns nothing, it is None and the usage result is unaffected.  A
+        read that fails without an answer about the balance
+        (``PrepaidCreditsUnavailable``) keeps the balance last read with the
+        same token, so a passing error such as a 429 does not take it off the
+        popup.
 
         Parameters
         ----------
@@ -434,8 +447,14 @@ class UsageCache:
         prepaid = None
         org_uuid = ((self._profile or {}).get('organization') or {}).get('uuid')
         if (usage.get('extra_usage') or {}).get('is_enabled') and org_uuid:
-            prepaid = fetch_prepaid_credits(org_uuid)
-            log.debug('fetch_prepaid_credits -> %s', 'OK' if prepaid else 'unavailable')
+            log.info('fetch_prepaid_credits started')
+            try:
+                prepaid = fetch_prepaid_credits(org_uuid)
+                log.info('fetch_prepaid_credits -> %s', 'OK' if prepaid else 'no balance')
+            except PrepaidCreditsUnavailable:
+                log.warning('fetch_prepaid_credits -> failed, keeping the last balance')
+                if token == self._prepaid_token:
+                    prepaid = self._prepaid
             self._prepaid_read_at = time.time()
 
         with self._state_lock:
@@ -447,12 +466,14 @@ class UsageCache:
         """Arm the 429 backoff window from a rate-limited error response.
 
         Uses the server's ``Retry-After`` when present (clamped between
-        ``POLL_INTERVAL`` and ``MAX_BACKOFF``), otherwise an exponential
-        backoff based on the consecutive error count.
+        ``POLL_INTERVAL`` and ``_backoff_ceiling()``), otherwise an
+        exponential backoff based on the consecutive error count, capped at
+        ``MAX_BACKOFF``.  Retrying before the server's time has run out only
+        adds failed requests.
         """
         retry_after = data.get('retry_after')
         if retry_after is not None and retry_after > 0:
-            delay = min(max(retry_after, POLL_INTERVAL), MAX_BACKOFF)
+            delay = min(max(retry_after, POLL_INTERVAL), _backoff_ceiling())
         else:
             delay = min(POLL_INTERVAL * (2 ** max(self._consecutive_errors - 1, 0)), MAX_BACKOFF)
         self._rate_limit_until = time.time() + delay
@@ -618,6 +639,11 @@ def reset_offsets(usage: dict[str, Any], now: datetime) -> list[float]:
             continue
 
     return offsets
+
+
+def _backoff_ceiling() -> float:
+    """Longest backoff the cache arms: the server's ``Retry-After`` up to ``MAX_RETRY_AFTER``, never below ``MAX_BACKOFF``."""
+    return max(MAX_BACKOFF, MAX_RETRY_AFTER)
 
 
 def _profile_log_summary(profile: dict[str, Any] | None) -> str:
