@@ -3,25 +3,34 @@ Forecast
 =========
 
 Pure functions behind the popup's usage forecast: an in-memory log of the
-readings seen while the app runs, and a projection of the current pace to
-the end of the quota window.
+readings seen while the app runs, a profile of the hours of the day in which
+usage usually grows, and a projection of the window's average pace to its
+end.
 
-The projection uses the same elapsed-time scale as the popup's time marker
-(:func:`~usage_monitor_for_claude.formatting.elapsed_fraction`), so a quota
-is forecast to run out exactly when its bar is drawn in the warning color,
-and with an active schedule the projected line stays flat outside working
-hours.  Nothing here is persisted: the log starts empty on every launch.
+The pace is always the window's own: the current utilization divided by the
+elapsed share of the window.  How that share advances decides *when* the
+pace is spent.  With an active schedule it is the working time of the
+popup's time marker
+(:func:`~usage_monitor_for_claude.formatting.elapsed_fraction`).  Without
+one, a quota of a day or longer weights every hour by how much usage it
+usually brings once the profile covers a day of readings, so the night
+counts for next to nothing - in the hours already gone as well as in those
+still to come.  With the profile the pace is also measured over the last
+day only, since the current level of use says more about the rest of the
+window than the average since the reset.  Before that the wall clock decides.  Nothing here is
+persisted: the log and the profile start empty on every launch.
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
-from .formatting import divider_positions, elapsed_fraction, field_period, format_clock, is_active_quota
+from .formatting import divider_positions, elapsed_fraction, field_period, format_clock, is_active_quota, uses_active_schedule
 from .i18n import T
 from .settings import TIME_FORMAT
 
-__all__ = ['MAX_SAMPLES', 'record_samples', 'usage_forecast']
+__all__ = ['MAX_SAMPLES', 'record_activity', 'record_samples', 'usage_forecast']
 
 # Readings kept per quota - more than a week of polls at the normal cadence,
 # since unchanged readings collapse into the ends of a flat run.
@@ -44,6 +53,29 @@ _BISECTION_STEPS = 40
 # when it is less than an hour away and a full hour would be too coarse.
 _ROUNDING_STEP = timedelta(hours=1)
 _NEAR_ROUNDING_STEP = timedelta(minutes=15)
+
+# A rise between two readings further apart than this cannot be placed in an
+# hour - the app was not running, or the machine slept - so it is skipped.
+# Polling while the user is away stays well below it.
+_MAX_SPREAD_SECONDS = 2 * 3600
+
+# The activity profile replaces the wall clock only after this much observed
+# time, so a single burst does not decide the shape of the whole week.
+_MIN_OBSERVED_SECONDS = 24 * 3600
+
+# Shorter quota windows (the five-hour session) keep wall-clock pacing, like
+# the active schedule, so they neither record nor read a profile.
+_MIN_PROFILE_PERIOD = 24 * 3600
+
+# With a learned profile the pace is measured over this much of the latest
+# time, not over the whole window: how much is used right now says more about
+# the rest of the window than the average since its reset.
+_RECENT_SECONDS = 24 * 3600
+
+# Every hour of the day starts with this much observed time at the average
+# rate, so an hour seen idle once still counts for something and a rarely
+# seen hour stays close to the average.
+_PRIOR_SECONDS = 3600
 
 
 def record_samples(history: dict[str, dict[str, Any]], usage: dict[str, Any], now: float) -> dict[str, dict[str, Any]]:
@@ -98,15 +130,81 @@ def record_samples(history: dict[str, dict[str, Any]], usage: dict[str, Any], no
     return result
 
 
-def usage_forecast(field: str, usage: dict[str, Any], history: dict[str, dict[str, Any]], now: datetime) -> dict[str, Any] | None:
+def record_activity(
+    activity: dict[str, dict[str, tuple[float, ...]]], previous: dict[str, dict[str, Any]], history: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, tuple[float, ...]]]:
+    """Return *activity* extended by the readings :func:`record_samples` just logged.
+
+    For each quota, the time between its last two readings and the rise in
+    utilization over it are spread evenly over the local hours of the day
+    they cover.  The profile outlives quota windows, so it keeps learning
+    week after week while the app runs.  A drop (a reset or an account
+    switch) adds nothing, and a rise across a gap longer than
+    ``_MAX_SPREAD_SECONDS`` is skipped because its hour is unknown - a gap
+    without a rise still counts as observed idle time.  Quotas with a period
+    under a day get no profile, since their projection never reads one.
+
+    Parameters
+    ----------
+    activity : dict
+        Previous result of this function (``{}`` initially).  Not modified.
+    previous : dict
+        Reading log before the latest reading.
+    history : dict
+        Reading log including the latest reading.
+
+    Returns
+    -------
+    dict
+        ``{field: {'usage': tuple, 'seconds': tuple}}`` - utilization points
+        gained and seconds observed in each of the 24 local hours.
+    """
+    result = dict(activity)
+    for field, logged in history.items():
+        period = field_period(field)
+        if period is None or period < _MIN_PROFILE_PERIOD:
+            continue
+
+        before = previous.get(field)
+        if not before or not _same_window(before['resets_at'], logged['resets_at']):
+            continue
+
+        start, start_pct = before['samples'][-1]
+        end, end_pct = logged['samples'][-1]
+        span = end - start
+        rise = end_pct - start_pct
+        if span <= 0 or rise < 0 or (rise > 0 and span > _MAX_SPREAD_SECONDS):
+            continue
+
+        profile = activity.get(field) or {'usage': (0.0,) * 24, 'seconds': (0.0,) * 24}
+        gained, observed = list(profile['usage']), list(profile['seconds'])
+        for chunk_start, chunk_end, hour in _hour_chunks(start, end):
+            observed[hour] += chunk_end - chunk_start
+            gained[hour] += rise * (chunk_end - chunk_start) / span
+        result[field] = {'usage': tuple(gained), 'seconds': tuple(observed)}
+
+    return result
+
+
+def usage_forecast(
+    field: str, usage: dict[str, Any], history: dict[str, dict[str, Any]], now: datetime,
+    activity: dict[str, dict[str, tuple[float, ...]]] | None = None,
+) -> dict[str, Any] | None:
     """Build the popup's forecast chart for one quota.
 
     The pace is the average over the window so far: the current utilization
     divided by the elapsed share of the window.  Projected forward on the
     same scale, it gives the utilization at reset, or - when it would pass
-    100% first - the time the quota runs out.  Usage comes in bursts, so the
-    summary states this as an approximation at the current pace; an exhausted
-    quota has nothing left to project and gets no summary.
+    100% first - the time the quota runs out.  The elapsed share follows the
+    active schedule when one applies, otherwise the learned activity profile
+    once it covers a day (each hour counting by its usual usage), otherwise
+    the wall clock.  With the profile the pace covers the last
+    ``_RECENT_SECONDS`` of the window as far as the reading log reaches back.
+    The profile only decides when the pace is spent, never how much, so a
+    quiet or busy window is projected at its own pace.  Usage
+    comes in bursts, so the summary states this as an approximation at the
+    current pace; an exhausted quota has nothing left to project and gets no
+    summary.
 
     Parameters
     ----------
@@ -118,6 +216,8 @@ def usage_forecast(field: str, usage: dict[str, Any], history: dict[str, dict[st
         Readings logged by :func:`record_samples`.
     now : datetime
         Timezone-aware current time.
+    activity : dict or None
+        Hourly profile built by :func:`record_activity`.
 
     Returns
     -------
@@ -141,18 +241,26 @@ def usage_forecast(field: str, usage: dict[str, Any], history: dict[str, dict[st
         return None
 
     pct = float(entry['utilization'])
+    logged = history.get(field)
+    samples = logged['samples'] if logged and _same_window(logged['resets_at'], entry['resets_at']) else []
+
+    recent_from, recent_pct = start, 0.0
+    usual_rates = _hourly_rates((activity or {}).get(field))
+    if usual_rates is not None and period >= _MIN_PROFILE_PERIOD and not uses_active_schedule(period, field):
+        fraction_at = _usual_share(usual_rates, start, reset)
+        recent = _reading_at(samples, start, now - timedelta(seconds=_RECENT_SECONDS))
+        if recent is not None:
+            recent_from, recent_pct = recent
 
     def wall_x(when: datetime) -> float:
         return max(0.0, min(1.0, (when - start).total_seconds() / period))
 
     now_x = wall_x(now)
     measured = []
-    logged = history.get(field)
-    if logged and _same_window(logged['resets_at'], entry['resets_at']):
-        for timestamp, sample_pct in logged['samples']:
-            sample_time = datetime.fromtimestamp(timestamp, timezone.utc)
-            if start <= sample_time <= now:
-                measured.append([wall_x(sample_time), min(100.0, sample_pct)])
+    for timestamp, sample_pct in samples:
+        sample_time = datetime.fromtimestamp(timestamp, timezone.utc)
+        if start <= sample_time <= now:
+            measured.append([wall_x(sample_time), min(100.0, sample_pct)])
     # The current reading is usually the last logged one; draw it once.
     if measured and measured[-1][0] >= now_x - 1e-6:
         measured.pop()
@@ -177,21 +285,27 @@ def usage_forecast(field: str, usage: dict[str, Any], history: dict[str, dict[st
         forecast['runs_out'] = True
         return forecast
 
-    rate = pct / elapsed_now
-    end = _run_out_time(fraction_at, 100 / rate, now, reset) if rate > 100 else reset
+    recent_share = elapsed_now - fraction_at(recent_from)
+    rate = max(0.0, pct - recent_pct) / recent_share if recent_share > 0 else pct / elapsed_now
+
+    def expected_at(when: datetime) -> float:
+        return pct + rate * (fraction_at(when) - elapsed_now)
+
+    at_reset = expected_at(reset)
+    end = _run_out_time(fraction_at, elapsed_now + (100 - pct) / rate, now, reset) if at_reset > 100 else reset
 
     projection = []
     span = (end - now).total_seconds()
     for step in range(_PROJECTION_STEPS + 1):
         when = now + timedelta(seconds=span * step / _PROJECTION_STEPS)
-        projection.append([wall_x(when), min(100.0, rate * fraction_at(when))])
+        projection.append([wall_x(when), min(100.0, expected_at(when))])
 
     forecast['projection'] = projection
     forecast['runs_out'] = end < reset
     if end < reset:
         forecast['summary'] = T['forecast_runs_out'].format(when=_approximate_time(end, period, now))
     else:
-        forecast['summary'] = T['forecast_at_reset'].format(pct=f'{min(100.0, rate):.0f}')
+        forecast['summary'] = T['forecast_at_reset'].format(pct=f'{min(100.0, at_reset):.0f}')
 
     return forecast
 
@@ -205,12 +319,115 @@ def _same_window(previous_reset: str, reset: str) -> bool:
         return False
 
 
+def _reading_at(samples: list, start: datetime, moment: datetime) -> tuple[datetime, float] | None:
+    """Return the instant and utilization the pace is measured from, at *moment* or the window start if later.
+
+    Between two logged readings the utilization is interpolated - a flat run
+    keeps only its ends, so that is exact there.  None when the log does not
+    reach back to *moment* (the app started later), and the pace then covers
+    the whole window.
+    """
+    if moment <= start:
+        return start, 0.0
+
+    target = moment.timestamp()
+    earlier = None
+    for timestamp, sample_pct in samples:
+        if timestamp >= target:
+            if earlier is None:
+                return (moment, float(sample_pct)) if timestamp == target else None
+            share = (target - earlier[0]) / (timestamp - earlier[0])
+            return moment, earlier[1] + share * (sample_pct - earlier[1])
+        earlier = (timestamp, float(sample_pct))
+
+    return None
+
+
+def _hour_chunks(start: float, end: float) -> Iterator[tuple[float, float, int]]:
+    """Split the span between two Unix times at local hour boundaries.
+
+    Yields ``(chunk_start, chunk_end, local_hour)`` for each piece.
+    """
+    cursor = start
+    while cursor < end:
+        local = datetime.fromtimestamp(cursor, timezone.utc).astimezone()
+        next_hour = (local.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp()
+        chunk_end = min(end, next_hour)
+        yield cursor, chunk_end, local.hour
+        cursor = chunk_end
+
+
+def _hourly_rates(profile: dict[str, tuple[float, ...]] | None) -> list[float] | None:
+    """Return the usual utilization rate of each local hour, or None while the profile is too thin.
+
+    Each hour's rate is its gain over its observed time, both padded with
+    ``_PRIOR_SECONDS`` at the average rate - an hour seen idle many times
+    approaches zero, one barely seen stays near the average.  A profile
+    without any gain has no shape to follow.
+    """
+    if not profile:
+        return None
+
+    total_seconds = sum(profile['seconds'])
+    total_usage = sum(profile['usage'])
+    if total_seconds < _MIN_OBSERVED_SECONDS or total_usage <= 0:
+        return None
+
+    average = total_usage / total_seconds
+    rates = []
+    for gained, observed in zip(profile['usage'], profile['seconds']):
+        rates.append((gained + _PRIOR_SECONDS * average) / (observed + _PRIOR_SECONDS))
+
+    return rates
+
+
+def _usual_share(rates: list[float], start: datetime, reset: datetime) -> Callable[[datetime], float]:
+    """Return the elapsed share of a window, with each hour counting by its usual usage.
+
+    It replaces the wall-clock share: an hour that usually brings no usage
+    adds next to nothing, so the window's pace is spent in the hours it
+    usually is.  It never decreases, which :func:`_run_out_time` relies on.
+    """
+    usage_until = _usual_usage(rates, start, reset)
+    total = usage_until(reset)
+
+    return lambda at: usage_until(at) / total
+
+
+def _usual_usage(rates: list[float], since: datetime, until: datetime) -> Callable[[datetime], float]:
+    """Return the usage the usual hourly rates add between *since* and any later instant up to *until*.
+
+    The usage is summed once per local hour of the span, so the returned
+    function only interpolates within one hour.  It never decreases, which
+    :func:`_run_out_time` relies on.
+    """
+    bounds = [since.timestamp()]
+    cumulative = [0.0]
+    for chunk_start, chunk_end, hour in _hour_chunks(since.timestamp(), until.timestamp()):
+        bounds.append(chunk_end)
+        cumulative.append(cumulative[-1] + rates[hour] * (chunk_end - chunk_start))
+
+    def usage_until(at: datetime) -> float:
+        moment = at.timestamp()
+        if moment <= bounds[0]:
+            return 0.0
+        if moment >= bounds[-1]:
+            return cumulative[-1]
+
+        index = bisect_right(bounds, moment) - 1
+        share = (moment - bounds[index]) / (bounds[index + 1] - bounds[index])
+
+        return cumulative[index] + share * (cumulative[index + 1] - cumulative[index])
+
+    return usage_until
+
+
 def _run_out_time(fraction_at: Callable[[datetime], float], target: float, now: datetime, reset: datetime) -> datetime:
     """Find the first instant between *now* and *reset* whose elapsed share reaches *target*.
 
     The elapsed share never decreases over time, so bisection converges;
-    with a schedule it settles on the end of the working time that crosses
-    the target, never inside a flat off-hour stretch.
+    with a schedule or a learned profile it settles on the end of the active
+    time that crosses the target, never inside a flat stretch.
     """
     low, high = now, reset
     for _ in range(_BISECTION_STEPS):

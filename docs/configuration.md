@@ -172,7 +172,9 @@ Set `forecast_chart` to draw the quota on your tray icon as a chart in the detai
 }
 ```
 
-The chart shows your usage so far and, as a dashed line, your average pace carried on to the reset. The text below it says where that line ends: "At this pace: empty ~Mon", or "At this pace: ~72% at reset" if the quota lasts. A session quota names a time instead of the day, rounded to the hour, or to the quarter hour if it is less than an hour away. This is where the current pace leads, not a prediction. A burst of usage can change it quickly.
+The chart shows your usage so far and, as a dashed line, where it is heading by the reset. The text below it says where that line ends: "At this pace: empty ~Mon", or "At this pace: ~72% at reset" if the quota lasts. A session quota names a time instead of the day, rounded to the hour, or to the quarter hour if it is less than an hour away. This is an estimate, not a promise. A burst of usage can change it quickly.
+
+Your pace is how much you have used so far in this window, measured against the time that has passed. While the app runs, it learns in which hours of the day you usually use Claude. Once it has seen a full day, a quota of a day or longer counts each hour by how much you usually use in it: the line rises in your usual hours and stays nearly flat in the others, such as the night, and a night that has already passed does not slow your pace down. Your pace then also comes from the last 24 hours instead of the whole window, as far back as the app has been running. How much the line rises still comes from this window alone, so a quiet week stays low and a busy week stays high. Until the app has seen a full day, and again after each start of the app or a switch to another account, every hour counts the same. If you set [working hours](#work-hour-pacing), those count instead.
 
 The line is solid from the first reading after the app started, and dotted before that. A quota without a known period or without a running reset window keeps its bar.
 
