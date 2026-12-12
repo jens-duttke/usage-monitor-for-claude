@@ -397,7 +397,11 @@ class UsageCache:
 
             with self._state_lock:
                 self._refreshing = False
-                self._last_attempt_monotonic = time.monotonic()
+                # Without a token nothing was sent, so there is no request for
+                # the manual floor to space out - a click right after signing in
+                # must go through instead of waiting out a lookup.
+                if token_before:
+                    self._last_attempt_monotonic = time.monotonic()
                 self._version += 1
             return UpdateResult(data=data, token_refresh=token_refresh)
 
