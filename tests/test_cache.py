@@ -1650,6 +1650,57 @@ class _SignedInTestCase(unittest.TestCase):
         self.addCleanup(token_patcher.stop)
 
 
+class TestManualRefreshAfterSignIn(unittest.TestCase):
+    """A lookup without a token sends nothing, so it holds back no manual refresh."""
+
+    @patch('usage_monitor_for_claude.cache.time.monotonic', return_value=500.0)
+    @patch('usage_monitor_for_claude.cache.time.time', return_value=1000.0)
+    @patch('usage_monitor_for_claude.cache.fetch_usage')
+    @patch('usage_monitor_for_claude.cache.read_access_token', return_value=None)
+    def test_click_right_after_sign_in_is_sent(self, mock_token, mock_fetch, mock_time, mock_monotonic) -> None:
+        """An automatic poll without a token, then a sign-in: the next click fetches at once."""
+        cache = _make_cache()
+        mock_fetch.return_value = {'error': 'no token'}
+        cache.update()
+        self.assertEqual(cache.last_error, 'no token')
+
+        mock_token.return_value = 'token-new'
+        mock_fetch.return_value = _SUCCESS_DATA
+        mock_time.return_value = 1001.0
+        mock_monotonic.return_value = 501.0
+
+        self.assertEqual(cache.update(manual=True).data, _SUCCESS_DATA)
+        self.assertEqual(mock_fetch.call_count, 2)
+
+    @patch('usage_monitor_for_claude.cache.time.monotonic', return_value=500.0)
+    @patch('usage_monitor_for_claude.cache.time.time', return_value=1000.0)
+    @patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'error': 'no token'})
+    @patch('usage_monitor_for_claude.cache.read_access_token', return_value=None)
+    def test_lookup_without_token_sets_no_cooldown(self, _mock_token, _mock_fetch, _mock_time, _mock_monotonic) -> None:
+        """Neither an automatic nor a manual lookup without a token makes the button wait."""
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                cache = _make_cache()
+                cache.update(manual=manual)
+                self.assertIsNone(cache.snapshot.manual_refresh_reason)
+                self.assertIsNone(cache.snapshot.manual_refresh_retry_at)
+
+    @patch('usage_monitor_for_claude.cache.time.monotonic', return_value=500.0)
+    @patch('usage_monitor_for_claude.cache.time.time', return_value=1000.0)
+    @patch('usage_monitor_for_claude.cache.fetch_usage', return_value=_ERROR_DATA)
+    @patch('usage_monitor_for_claude.cache.read_access_token', return_value='token-abc')
+    def test_failed_send_still_sets_the_floor(self, _mock_token, mock_fetch, mock_time, mock_monotonic) -> None:
+        """A request that was sent and failed keeps the 15-second floor."""
+        cache = _make_cache()
+        cache.update()
+
+        mock_time.return_value = 1010.0
+        mock_monotonic.return_value = 510.0
+        self.assertIsNone(cache.update(manual=True).data)
+        mock_fetch.assert_called_once()
+        self.assertEqual(cache.snapshot.manual_refresh_reason, 'cooldown')
+
+
 class TestManualRefreshBackoff(_SignedInTestCase):
     """Manual refresh observes the completion floor, send budget, and existing guards."""
 
@@ -1729,20 +1780,15 @@ class TestManualRefreshBackoff(_SignedInTestCase):
     @patch('usage_monitor_for_claude.cache.time.time', return_value=1000.0)
     @patch('usage_monitor_for_claude.cache.read_access_token', side_effect=[None, 'token-abc'])
     @patch('usage_monitor_for_claude.cache.fetch_usage', side_effect=[{'error': 'no token'}, _SUCCESS_DATA])
-    def test_signed_out_operation_uses_floor_but_not_send_budget(self, mock_fetch, _mock_token, mock_time, mock_monotonic) -> None:
-        """Missing credentials are a completed operation without consuming a network send."""
+    def test_signed_out_operation_uses_neither_floor_nor_send_budget(self, mock_fetch, _mock_token, mock_time, mock_monotonic) -> None:
+        """Missing credentials send nothing, so the click after signing in is sent at once."""
         cache = _make_cache()
 
         self.assertIsNotNone(cache.update(manual=True).data)
         self.assertIsNotNone(cache.last_error)
 
-        mock_time.return_value = 1014.999
-        mock_monotonic.return_value = 514.999
-        self.assertIsNone(cache.update(manual=True).data)
-        self.assertEqual(mock_fetch.call_count, 1)
-
-        mock_time.return_value = 1015.0
-        mock_monotonic.return_value = 515.0
+        mock_time.return_value = 1001.0
+        mock_monotonic.return_value = 501.0
         self.assertEqual(cache.update(manual=True).data, _SUCCESS_DATA)
         self.assertEqual(mock_fetch.call_count, 2)
 
