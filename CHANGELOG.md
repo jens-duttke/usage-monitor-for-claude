@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The [forecast chart](docs/configuration.md#forecast-chart) learns in which hours of the day you usually use Claude and spends your pace of the last 24 hours in those hours - a weekly quota is no longer forecast to keep growing through the night as if you worked around the clock (thanks to [@VictorZakharov](https://github.com/VictorZakharov) for the contribution)
 - During a rate limit (HTTP 429) the tray icon keeps showing your last numbers instead of "!", and its tooltip says what time they are from ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
 
 ### Fixed
