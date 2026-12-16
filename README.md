@@ -366,6 +366,8 @@ New features should follow the existing architecture. Key points from the guidel
 - **[Usage Monitor for Codex](https://github.com/hybrid2102/usage-monitor-for-codex)** - usage limits for ChatGPT Codex
 - **[Usage Monitor for Copilot](https://github.com/hybrid2102/usage-monitor-for-copilot)** - usage limits for the GitHub Copilot CLI
 
+[furkanbulus123](https://github.com/furkanbulus123) built **[Usage Monitor for AI](https://github.com/furkanbulus123/UsageMonitor)** to track Claude Code, Codex and Gemini usage in one Windows tray icon.
+
 > [!IMPORTANT]
 > These are independent projects, maintained by their own author. This project neither reviews nor controls their code and takes no responsibility for their content. Nothing this README states about security, privacy, or data handling applies to them. Review them yourself and use them at your own risk.
 
