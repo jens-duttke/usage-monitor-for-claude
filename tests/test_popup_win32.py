@@ -21,7 +21,7 @@ if sys.platform != 'win32':
 import ctypes.wintypes  # noqa: E402
 
 from usage_monitor_for_claude.platforms.popup_win32 import (  # noqa: E402
-    _BASELINE_DPI, _HOOKPROC, _MONITORINFO, _SWP_NOACTIVATE, _SWP_NOSIZE, _SWP_NOZORDER, PopupHost, popup_url, reload_popup,
+    _BASELINE_DPI, _HOOKPROC, _MONITORINFO, _SWP_NOACTIVATE, _SWP_NOSIZE, _SWP_NOZORDER, _TEXT_SCALE_THRESHOLD, PopupHost, popup_url, reload_popup,
 )
 
 WIDTH = 340
@@ -184,6 +184,117 @@ class TestApplyGeometry(unittest.TestCase):
         window = self._call(500, _BASELINE_DPI, keep_position=True)
         window.resize.assert_called_once_with(WIDTH, 500)
         window.move.assert_not_called()
+
+
+def _prepare(window, dpi=96):
+    """Run prepare() for a host on *window* with the popup at *dpi*, and return the host."""
+    host = _host(window)
+    with patch('ctypes.windll.user32.GetWindowLongW', return_value=0), \
+         patch('ctypes.windll.user32.SetWindowLongW'), \
+         patch('ctypes.windll.user32.SetLayeredWindowAttributes'), \
+         patch('ctypes.windll.user32.GetDpiForWindow', return_value=dpi), \
+         patch('ctypes.windll.user32.GetDpiForSystem', return_value=dpi):
+        host.prepare()
+
+    return host
+
+
+def _measured_text_scale(device_ratio, dpi=96, raises=False):
+    """Run prepare() against a window reporting *device_ratio* and return the measured text scale."""
+    window = MagicMock()
+    if raises:
+        window.evaluate_js.side_effect = RuntimeError('no page')
+    else:
+        window.evaluate_js.return_value = device_ratio
+
+    return _prepare(window, dpi)._text_scale
+
+
+class TestTextScale(unittest.TestCase):
+    """Tests for sizing the window by the Windows text scaling factor WebView2 renders with."""
+
+    def test_no_text_scale_at_100_percent(self):
+        self.assertEqual(_measured_text_scale(1.0), 1.0)
+
+    def test_dpi_scale_alone_is_not_text_scale(self):
+        """At 150% DPI a device ratio of 1.5 is the monitor scale, not text scaling."""
+        self.assertEqual(_measured_text_scale(1.5, dpi=144), 1.0)
+
+    def test_text_scale_is_measured(self):
+        self.assertAlmostEqual(_measured_text_scale(1.29), 1.29)
+
+    def test_text_scale_on_top_of_dpi_scale(self):
+        self.assertAlmostEqual(_measured_text_scale(1.5 * 1.29, dpi=144), 1.29)
+
+    def test_ratio_within_threshold_counts_as_no_text_scale(self):
+        self.assertEqual(_measured_text_scale(1.0 + _TEXT_SCALE_THRESHOLD / 2), 1.0)
+        self.assertEqual(_measured_text_scale(1.0 - _TEXT_SCALE_THRESHOLD / 2), 1.0)
+
+    def test_unreadable_ratio_keeps_no_text_scale(self):
+        self.assertEqual(_measured_text_scale(None), 1.0)
+        self.assertEqual(_measured_text_scale(0), 1.0)
+        self.assertEqual(_measured_text_scale(-1.3), 1.0)
+        self.assertEqual(_measured_text_scale('1.3'), 1.0)
+        self.assertEqual(_measured_text_scale(True), 1.0)
+
+    def test_unreadable_dpi_keeps_no_text_scale(self):
+        """A DPI of 0 from both Win32 calls must not divide by zero inside prepare()."""
+        self.assertEqual(_measured_text_scale(1.29, dpi=0), 1.0)
+
+    def test_each_opening_measures_again(self):
+        """A text size changed while the app runs applies from the next opening on."""
+        window = MagicMock()
+        window.evaluate_js.return_value = 1.29
+        host = _prepare(window)
+        self.assertAlmostEqual(host._text_scale, 1.29)
+
+        window.evaluate_js.return_value = 1.0
+        with patch('ctypes.windll.user32.GetWindowLongW', return_value=0), \
+             patch('ctypes.windll.user32.SetWindowLongW'), \
+             patch('ctypes.windll.user32.SetLayeredWindowAttributes'), \
+             patch('ctypes.windll.user32.GetDpiForWindow', return_value=96):
+            host.prepare()
+
+        self.assertEqual(host._text_scale, 1.0)
+
+    def test_failing_evaluate_js_keeps_no_text_scale(self):
+        self.assertEqual(_measured_text_scale(None, raises=True), 1.0)
+
+    def test_apply_geometry_sizes_window_by_text_scale(self):
+        """resize() gets the scaled logical size and the anchor the scaled physical size."""
+        window = MagicMock()
+        host = _host(window)
+        host._text_scale = 1.29
+        with patch('ctypes.windll.user32.GetDpiForWindow', return_value=96), \
+             patch.object(host, '_anchor', return_value=(10, 20)) as mock_anchor:
+            host.apply_geometry(500, keep_position=False)
+
+        window.resize.assert_called_once_with(round(WIDTH * 1.29), round(500 * 1.29))
+        mock_anchor.assert_called_once_with(int(round(WIDTH * 1.29)), int(round(500 * 1.29)), 1.0)
+        window.move.assert_called_once_with(10, 20)
+
+    def test_apply_geometry_text_scale_at_150_percent_dpi(self):
+        window = MagicMock()
+        host = _host(window)
+        host._text_scale = 1.29
+        with patch('ctypes.windll.user32.GetDpiForWindow', return_value=144), \
+             patch.object(host, '_anchor', return_value=(1, 2)) as mock_anchor:
+            host.apply_geometry(500, keep_position=False)
+
+        logical = (round(WIDTH * 1.29), round(500 * 1.29))
+        window.resize.assert_called_once_with(*logical)
+        mock_anchor.assert_called_once_with(int(logical[0] * 1.5), int(logical[1] * 1.5), 1.5)
+
+    def test_end_drag_after_dpi_change_resizes_with_text_scale(self):
+        window = MagicMock()
+        host = _host(window)
+        host._text_scale = 1.29
+        host._dragging = True
+        host._drag_start_dpi = 96
+        with patch('ctypes.windll.user32.GetDpiForWindow', return_value=144):
+            host.end_drag(500)
+
+        window.resize.assert_called_once_with(round(WIDTH * 1.29), round(500 * 1.29))
 
 
 class TestDrag(unittest.TestCase):
