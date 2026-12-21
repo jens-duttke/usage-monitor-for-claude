@@ -4,27 +4,33 @@ Forecast
 
 Pure functions behind the popup's usage forecast: an in-memory log of the
 readings seen while the app runs, a profile of the hours of the day in which
-usage usually grows, and a projection of the window's average pace to its
-end.
+usage usually grows, and a projection of the current pace to the end of the
+quota window.
 
-The pace is always the window's own: the current utilization divided by the
-elapsed share of the window.  How that share advances decides *when* the
-pace is spent.  With an active schedule it is the working time of the
-popup's time marker
-(:func:`~usage_monitor_for_claude.formatting.elapsed_fraction`).  Without
-one, a quota of a day or longer weights every hour by how much usage it
-usually brings once the profile covers a day of readings, so the night
-counts for next to nothing - in the hours already gone as well as in those
-still to come.  With the profile the pace is also measured over the last
-day only, since the current level of use says more about the rest of the
-window than the average since the reset.  Before that the wall clock decides.  Nothing here is
-persisted: the log and the profile start empty on every launch.
+The pace is always the window's own: the utilization gained divided by the
+share of the window that elapsed meanwhile.  How that share advances decides
+*when* the pace is spent, and there are three ways to count it:
+
+- With an active schedule it is the working time of the popup's time marker
+  (:func:`~usage_monitor_for_claude.formatting.elapsed_fraction`).
+- Without one, a quota of a day or longer counts every hour by how much usage
+  it usually brings, once the profile covers 24 hours of readings.  The night
+  then counts for next to nothing, in the hours already gone as well as in
+  those still to come.
+- In every other case it is the wall clock.
+
+With the profile the pace is measured over the last 24 hours, since the
+current level of use says more about the rest of the window than the average
+since the reset.  Otherwise it is measured over the whole window so far.
+
+Nothing here is persisted: the log and the profile start empty on every
+launch.
 """
 from __future__ import annotations
 
 from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Sequence
 
 from .formatting import divider_positions, elapsed_fraction, field_period, format_clock, is_active_quota, uses_active_schedule
 from .i18n import T
@@ -192,19 +198,23 @@ def usage_forecast(
 ) -> dict[str, Any] | None:
     """Build the popup's forecast chart for one quota.
 
-    The pace is the average over the window so far: the current utilization
-    divided by the elapsed share of the window.  Projected forward on the
-    same scale, it gives the utilization at reset, or - when it would pass
-    100% first - the time the quota runs out.  The elapsed share follows the
-    active schedule when one applies, otherwise the learned activity profile
-    once it covers a day (each hour counting by its usual usage), otherwise
-    the wall clock.  With the profile the pace covers the last
-    ``_RECENT_SECONDS`` of the window as far as the reading log reaches back.
-    The profile only decides when the pace is spent, never how much, so a
-    quiet or busy window is projected at its own pace.  Usage
-    comes in bursts, so the summary states this as an approximation at the
-    current pace; an exhausted quota has nothing left to project and gets no
-    summary.
+    The pace is the utilization gained divided by the share of the window that
+    elapsed meanwhile.  Projected forward on the same scale, it gives the
+    utilization at reset, or - when it would pass 100% first - the time the
+    quota runs out.
+
+    The elapsed share follows the active schedule when one applies, otherwise
+    the learned activity profile once it covers 24 hours (each hour counting
+    by its usual usage), otherwise the wall clock.  With the profile the pace
+    is measured over the last ``_RECENT_SECONDS``, or since the reset if that
+    is more recent.  Without it, or when the reading log does not reach back
+    that far, it is measured over the whole window so far.  The profile only
+    decides when the pace is spent, never how much, so a quiet or busy window
+    is projected at its own pace.
+
+    Usage comes in bursts, so the summary states this as an approximation at
+    the current pace; an exhausted quota has nothing left to project and gets
+    no summary.
 
     Parameters
     ----------
@@ -319,7 +329,7 @@ def _same_window(previous_reset: str, reset: str) -> bool:
         return False
 
 
-def _reading_at(samples: list, start: datetime, moment: datetime) -> tuple[datetime, float] | None:
+def _reading_at(samples: Sequence[tuple[float, float]], start: datetime, moment: datetime) -> tuple[datetime, float] | None:
     """Return the instant and utilization the pace is measured from, at *moment* or the window start if later.
 
     Between two logged readings the utilization is interpolated - a flat run

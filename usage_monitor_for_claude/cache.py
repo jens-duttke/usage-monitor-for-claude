@@ -506,8 +506,9 @@ class UsageCache:
         """Start the reading log and the activity profile over, after an account switch.
 
         Readings of the previous account must not continue into the new
-        account's curve, nor shape its projection.  A similar reset time and an equal or higher
-        utilization look like the same window to ``record_samples()``.
+        account's curve, nor shape its projection.  A similar reset time and
+        an equal or higher utilization look like the same window to
+        ``record_samples()``.
         """
         if not FORECAST_CHART:
             return
