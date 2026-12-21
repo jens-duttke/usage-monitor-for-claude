@@ -230,6 +230,11 @@ class TestTextScale(unittest.TestCase):
         self.assertEqual(_measured_text_scale(1.0 + _TEXT_SCALE_THRESHOLD / 2), 1.0)
         self.assertEqual(_measured_text_scale(1.0 - _TEXT_SCALE_THRESHOLD / 2), 1.0)
 
+    def test_smallest_text_size_step_is_measured(self):
+        """The slider moves in 1% steps, and WebView2 scales the page by each of them."""
+        self.assertAlmostEqual(_measured_text_scale(1.01), 1.01)
+        self.assertAlmostEqual(_measured_text_scale(1.5 * 1.01, dpi=144), 1.01)
+
     def test_unreadable_ratio_keeps_no_text_scale(self):
         self.assertEqual(_measured_text_scale(None), 1.0)
         self.assertEqual(_measured_text_scale(0), 1.0)

@@ -36,7 +36,9 @@ OPEN_TIMEOUT = 15.0
 
 _BASELINE_DPI = 96
 # A measured text scaling factor within this distance of 1.0 counts as none.
-_TEXT_SCALE_THRESHOLD = 0.02
+# It only absorbs floating-point noise: the Text size slider moves in 1% steps
+# and WebView2 applies every one of them, so a wider tolerance cuts off content.
+_TEXT_SCALE_THRESHOLD = 0.005
 _GWL_EXSTYLE = -20
 _WS_EX_APPWINDOW = 0x00040000
 _WS_EX_TOOLWINDOW = 0x00000080
