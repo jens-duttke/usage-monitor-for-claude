@@ -35,6 +35,10 @@ FRESH_HOST_ON_OPEN = True
 OPEN_TIMEOUT = 15.0
 
 _BASELINE_DPI = 96
+# A measured text scaling factor within this distance of 1.0 counts as none.
+# It only absorbs floating-point noise: the Text size slider moves in 1% steps
+# and WebView2 applies every one of them, so a wider tolerance cuts off content.
+_TEXT_SCALE_THRESHOLD = 0.005
 _GWL_EXSTYLE = -20
 _WS_EX_APPWINDOW = 0x00040000
 _WS_EX_TOOLWINDOW = 0x00000080
@@ -95,6 +99,7 @@ class PopupHost:
     def __init__(self, window: Any, width: int) -> None:
         self._window = window
         self._width = width
+        self._text_scale = 1.0
         self._hwnd = 0
         self._pump_tid = 0
         self._drag_offset = (0, 0)
@@ -121,6 +126,7 @@ class PopupHost:
         )
         ctypes.windll.user32.SetLayeredWindowAttributes(self._hwnd, 0, 0, _LWA_ALPHA)
         self._window.show()
+        self._text_scale = self._measure_text_scale()
 
     def reveal(self) -> None:
         """Make the prepared window visible by dropping the layered style."""
@@ -139,12 +145,17 @@ class PopupHost:
         are still computed for the anchor, which needs them to calculate the
         correct logical position against the physical work-area coordinates
         returned by Win32.
+
+        *height* is in CSS pixels.  The window is sized to the content times
+        the text scaling factor (see :meth:`_measure_text_scale`), so scaled
+        content is not cut off.
         """
         scale = self._scale()
-        physical_width = int(self._width * scale)
-        physical_height = int(height * scale)
+        logical_width, logical_height = self._logical_size(height)
+        physical_width = int(logical_width * scale)
+        physical_height = int(logical_height * scale)
 
-        self._window.resize(self._width, height)
+        self._window.resize(logical_width, logical_height)
         if keep_position:
             return
 
@@ -310,7 +321,41 @@ class PopupHost:
             return
 
         if self._dpi() != self._drag_start_dpi:
-            self._window.resize(self._width, height)
+            self._window.resize(*self._logical_size(height))
+
+    def _logical_size(self, height: int) -> tuple[int, int]:
+        """Return the window size in logical pixels for a content *height* in CSS pixels."""
+        return round(self._width * self._text_scale), round(height * self._text_scale)
+
+    def _measure_text_scale(self) -> float:
+        """Measure the scale WebView2 applies to the page on top of the DPI scale.
+
+        WebView2 renders at its rasterization scale, the monitor's DPI scale
+        combined with the Windows text scaling factor (Settings >
+        Accessibility > Text size), and ``window.devicePixelRatio`` reports
+        it.  pywebview's ``resize()`` and ``move()`` apply only the DPI scale,
+        so the window needs the text scaling times the CSS size.  Dividing by
+        the window's own DPI scale isolates that factor and stays correct on
+        any monitor.  Returns 1.0 when the ratio or the DPI cannot be read, or
+        when the factor lies within ``_TEXT_SCALE_THRESHOLD`` of 1.0.
+        """
+        try:
+            device_ratio = self._window.evaluate_js('window.devicePixelRatio')
+        except Exception:
+            return 1.0
+
+        if isinstance(device_ratio, bool) or not isinstance(device_ratio, (int, float)) or device_ratio <= 0:
+            return 1.0
+
+        dpi_scale = self._scale()
+        if dpi_scale <= 0:
+            return 1.0
+
+        text_scale = device_ratio / dpi_scale
+        if abs(text_scale - 1) <= _TEXT_SCALE_THRESHOLD:
+            return 1.0
+
+        return text_scale
 
     def _owns_window(self, hwnd: int) -> bool:
         """Return True if *hwnd* is the popup itself or one of its children."""
