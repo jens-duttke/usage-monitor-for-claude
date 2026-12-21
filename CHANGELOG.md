@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Right after you sign in again with `claude auth login`, "Refresh now" in the tray menu or the detail popup fetches your usage at once - before, a click within 15 seconds of the app's last signed-out check did nothing (thanks to [@VictorZakharov](https://github.com/VictorZakharov) for the contribution)
 - A detail popup pinned open no longer keeps the app polling every few minutes while nobody is at the computer. After `idle_pause`, or as soon as the screen is locked or a screensaver starts, it slows down like the tray does. This often ran into hour-long rate limits on its own ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
 - With the detail popup open, the prepaid credit balance is read at most every 15 minutes instead of with every update, which halves the requests of accounts with extra usage. A failed read keeps the last balance on screen instead of hiding it ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
 - After a rate limit, the app waits as long as the server asks, up to one hour, instead of retrying every 15 minutes with requests that could only fail ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
