@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+[Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.28.0...HEAD)
+
+## [1.28.0] - 2026-12-22
+
 ### Changed
 
 - The [forecast chart](docs/configuration.md#forecast-chart) learns in which hours of the day you usually use Claude and spends your pace of the last 24 hours in those hours - a weekly quota is no longer forecast to keep growing through the night as if you worked around the clock (thanks to [@VictorZakharov](https://github.com/VictorZakharov) for the contribution)
@@ -20,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With the detail popup open, the prepaid credit balance is read at most every 15 minutes instead of with every update, which halves the requests of accounts with extra usage. A failed read keeps the last balance on screen instead of hiding it ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
 - After a rate limit, the app waits as long as the server asks, up to one hour, instead of retrying every 15 minutes with requests that could only fail ([#125](https://github.com/jens-duttke/usage-monitor-for-claude/issues/125))
 
-[Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.27.1...HEAD)
+[Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.27.1...v1.28.0)
 
 ## [1.27.1] - 2026-12-09
 
