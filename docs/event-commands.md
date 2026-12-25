@@ -111,6 +111,18 @@ Use `USAGE_MONITOR_VARIANT` to run a command only when a specific quota resets:
 
 The same pattern works for any variant (`seven_day`, `seven_day_sonnet`, etc.) and for `on_threshold_command`.
 
+### Only run when the limit was reached
+
+Runs the command only if the quota was used up before the reset and neither the session nor the weekly quota still blocks you:
+
+```json
+{
+  "on_reset_command": "if %USAGE_MONITOR_PREV_UTILIZATION% GEQ 100 if %USAGE_MONITOR_UTILIZATION_FIVE_HOUR% LSS 100 if %USAGE_MONITOR_UTILIZATION_SEVEN_DAY% LSS 100 your-command"
+}
+```
+
+If you reach the limit only minutes before the reset, the app may not see the 100% and the command does not run.
+
 ### Only resume when both quotas have enough headroom
 
 ```json

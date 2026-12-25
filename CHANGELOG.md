@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- "Test event commands" now sends 100% as the usage before the reset, so a reset command that [only runs when the limit was reached](docs/event-commands.md#only-run-when-the-limit-was-reached) can be tested from the menu - previously it sent 95% or 99%, and such a command did nothing ([#131](https://github.com/jens-duttke/usage-monitor-for-claude/discussions/131))
+
 [Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.28.0...HEAD)
 
 ## [1.28.0] - 2026-12-22
