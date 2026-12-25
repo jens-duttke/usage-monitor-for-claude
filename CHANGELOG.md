@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Windows, closing the detail popup while it is refreshing no longer leaves the spinning refresh icon running in the hidden window, where it kept the graphics card busy until you opened the popup again
 - "Test event commands" now sends 100% as the usage before the reset, so a reset command that [only runs when the limit was reached](docs/event-commands.md#only-run-when-the-limit-was-reached) can be tested from the menu - previously it sent 95% or 99%, and such a command did nothing ([#131](https://github.com/jens-duttke/usage-monitor-for-claude/discussions/131))
 
 [Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.28.0...HEAD)

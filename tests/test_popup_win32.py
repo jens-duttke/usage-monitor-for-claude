@@ -21,7 +21,8 @@ if sys.platform != 'win32':
 import ctypes.wintypes  # noqa: E402
 
 from usage_monitor_for_claude.platforms.popup_win32 import (  # noqa: E402
-    _BASELINE_DPI, _HOOKPROC, _MONITORINFO, _SWP_NOACTIVATE, _SWP_NOSIZE, _SWP_NOZORDER, _TEXT_SCALE_THRESHOLD, PopupHost, popup_url, reload_popup,
+    _BASELINE_DPI, _GWL_EXSTYLE, _HOOKPROC, _LWA_ALPHA, _MONITORINFO, _SWP_NOACTIVATE, _SWP_NOSIZE, _SWP_NOZORDER, _TEXT_SCALE_THRESHOLD, _WS_EX_APPWINDOW,
+    _WS_EX_LAYERED, _WS_EX_TOOLWINDOW, PopupHost, popup_url, reload_popup,
 )
 
 WIDTH = 340
@@ -186,10 +187,88 @@ class TestApplyGeometry(unittest.TestCase):
         window.move.assert_not_called()
 
 
+def _pythonnet_stub():
+    """Stand in for pythonnet's ``System`` namespace, which exists only once the CLR is loaded."""
+    return patch.dict(sys.modules, {'System': MagicMock(Action=lambda function: function)})
+
+
+class TestContentVisibility(unittest.TestCase):
+    """Tests for hiding the WebView2 control together with the window."""
+
+    def setUp(self):
+        self.window = MagicMock()
+        self.control = self.window.native.browser.webview
+        self.window.native.Invoke.side_effect = lambda action: action()
+        for active_patch in (_pythonnet_stub(), patch('ctypes.windll.user32')):
+            active_patch.start()
+            self.addCleanup(active_patch.stop)
+
+    def test_hide_hides_the_control_before_the_window(self):
+        """WinForms ignores a change to the control once its window is hidden."""
+        self.control.Visible = True
+        visible_during_hide = []
+        self.window.hide.side_effect = lambda: visible_during_hide.append(self.control.Visible)
+
+        _host(self.window).hide()
+
+        self.assertEqual(visible_during_hide, [False])
+
+    def test_hide_makes_the_window_transparent_before_emptying_it(self):
+        """The user never sees the popup without its content."""
+        host = _host(self.window)
+        self.control.Visible = True
+        visible_when_transparent = []
+        with patch.object(host, '_make_transparent', side_effect=lambda: visible_when_transparent.append(self.control.Visible)):
+            host.hide()
+
+        self.assertEqual(visible_when_transparent, [True])
+
+    def test_make_transparent_sets_zero_alpha_and_keeps_unrelated_styles(self):
+        """Only the taskbar and layering bits change, and the alpha drops to zero."""
+        unrelated_style = 0x00000008
+        with patch('ctypes.windll.user32.GetWindowLongW', return_value=unrelated_style | _WS_EX_APPWINDOW), \
+             patch('ctypes.windll.user32.SetWindowLongW') as set_style, \
+             patch('ctypes.windll.user32.SetLayeredWindowAttributes') as set_alpha:
+            _host(self.window)._make_transparent()
+
+        set_style.assert_called_once_with(12345, _GWL_EXSTYLE, unrelated_style | _WS_EX_TOOLWINDOW | _WS_EX_LAYERED)
+        set_alpha.assert_called_once_with(12345, 0, 0, _LWA_ALPHA)
+
+    def test_hide_without_a_handle_touches_no_window_style(self):
+        """A popup closed before it was prepared has no handle to restyle."""
+        host = _host(self.window)
+        host._hwnd = 0
+        with patch.object(host, '_make_transparent') as make_transparent:
+            host.hide()
+
+        make_transparent.assert_not_called()
+        self.window.hide.assert_called_once_with()
+
+    def test_hide_survives_a_failing_control(self):
+        """The popup still closes when the control cannot be hidden, and the failure is logged."""
+        self.window.native.Invoke.side_effect = RuntimeError('disposed')
+
+        with self.assertLogs('usage_monitor_for_claude.platforms.popup_win32', level='WARNING'):
+            _host(self.window).hide()
+
+        self.window.hide.assert_called_once_with()
+
+    def test_prepare_shows_the_control_before_the_window(self):
+        """A reopened popup gets its content back before the window is shown."""
+        self.control.Visible = False
+        visible_during_show = []
+        self.window.show.side_effect = lambda: visible_during_show.append(self.control.Visible)
+
+        _prepare(self.window)
+
+        self.assertEqual(visible_during_show, [True])
+
+
 def _prepare(window, dpi=96):
     """Run prepare() for a host on *window* with the popup at *dpi*, and return the host."""
     host = _host(window)
-    with patch('ctypes.windll.user32.GetWindowLongW', return_value=0), \
+    with _pythonnet_stub(), \
+         patch('ctypes.windll.user32.GetWindowLongW', return_value=0), \
          patch('ctypes.windll.user32.SetWindowLongW'), \
          patch('ctypes.windll.user32.SetLayeredWindowAttributes'), \
          patch('ctypes.windll.user32.GetDpiForWindow', return_value=dpi), \
@@ -254,7 +333,8 @@ class TestTextScale(unittest.TestCase):
         self.assertAlmostEqual(host._text_scale, 1.29)
 
         window.evaluate_js.return_value = 1.0
-        with patch('ctypes.windll.user32.GetWindowLongW', return_value=0), \
+        with _pythonnet_stub(), \
+             patch('ctypes.windll.user32.GetWindowLongW', return_value=0), \
              patch('ctypes.windll.user32.SetWindowLongW'), \
              patch('ctypes.windll.user32.SetLayeredWindowAttributes'), \
              patch('ctypes.windll.user32.GetDpiForWindow', return_value=96):

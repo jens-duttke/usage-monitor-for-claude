@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
+import logging
 import threading
 from pathlib import Path
 from time import monotonic_ns
 from typing import Any, Callable
 
 __all__ = ['FRESH_HOST_ON_OPEN', 'OPEN_TIMEOUT', 'PREWARM_WINDOW', 'REUSE_WINDOW', 'WINDOW_KWARGS', 'PopupHost', 'popup_url', 'reload_popup']
+
+log = logging.getLogger(__name__)
 
 # Extra ``webview.create_window`` options for this platform.  A non-resizable
 # window is what keeps the frameless popup from being dragged by its edges.
@@ -112,19 +115,11 @@ class PopupHost:
         The content must be laid out before its height is known, and the
         window must be shown for that.  Hiding it behind zero alpha keeps the
         resize and move that follow invisible.
-
-        WinForms sets ``WS_EX_APPWINDOW`` by default, which forces a taskbar
-        button even when ``WS_EX_TOOLWINDOW`` is present - both must be fixed.
-        ``WS_EX_LAYERED`` is what makes the alpha trick possible.
         """
         self._hwnd = self._window.native.Handle.ToInt32()
 
-        ex_style = ctypes.windll.user32.GetWindowLongW(self._hwnd, _GWL_EXSTYLE)
-        ctypes.windll.user32.SetWindowLongW(
-            self._hwnd, _GWL_EXSTYLE,
-            (ex_style | _WS_EX_TOOLWINDOW | _WS_EX_LAYERED) & ~_WS_EX_APPWINDOW,
-        )
-        ctypes.windll.user32.SetLayeredWindowAttributes(self._hwnd, 0, 0, _LWA_ALPHA)
+        self._make_transparent()
+        self._set_content_visible(True)
         self._window.show()
         self._text_scale = self._measure_text_scale()
 
@@ -134,7 +129,19 @@ class PopupHost:
         ctypes.windll.user32.SetWindowLongW(self._hwnd, _GWL_EXSTYLE, ex_style & ~_WS_EX_LAYERED)
 
     def hide(self) -> None:
-        """Hide the popup while keeping its WebView2 controller alive."""
+        """Hide the popup and stop its page from rendering, keeping the WebView2 controller alive.
+
+        The content must go first: inside a window that is already hidden,
+        WinForms does not pass the change on to WebView2.  Zero alpha keeps
+        the user from seeing the emptied window.  A failure to hide the
+        content must not keep the popup from closing.
+        """
+        if self._hwnd:
+            self._make_transparent()
+        try:
+            self._set_content_visible(False)
+        except Exception as exc:
+            log.warning('Usage popup content could not be hidden (%s). It may keep rendering until the next opening.', type(exc).__name__)
         self._window.hide()
 
     def apply_geometry(self, height: int, *, keep_position: bool) -> None:
@@ -322,6 +329,36 @@ class PopupHost:
 
         if self._dpi() != self._drag_start_dpi:
             self._window.resize(*self._logical_size(height))
+
+    def _make_transparent(self) -> None:
+        """Give the window zero alpha and keep it off the taskbar.
+
+        WinForms sets ``WS_EX_APPWINDOW`` by default, which forces a taskbar
+        button even when ``WS_EX_TOOLWINDOW`` is present - both must be fixed.
+        ``WS_EX_LAYERED`` is what makes the alpha trick possible.
+        """
+        ex_style = ctypes.windll.user32.GetWindowLongW(self._hwnd, _GWL_EXSTYLE)
+        ctypes.windll.user32.SetWindowLongW(
+            self._hwnd, _GWL_EXSTYLE,
+            (ex_style | _WS_EX_TOOLWINDOW | _WS_EX_LAYERED) & ~_WS_EX_APPWINDOW,
+        )
+        ctypes.windll.user32.SetLayeredWindowAttributes(self._hwnd, 0, 0, _LWA_ALPHA)
+
+    def _set_content_visible(self, visible: bool) -> None:
+        """Show or hide the WebView2 control inside the window.
+
+        Hiding only the window leaves the page's ``visibilityState`` at
+        ``visible``: Chromium then keeps rendering every running animation
+        into a window nobody sees.
+        """
+        from System import Action  # type: ignore[import-untyped]  # .NET import via pythonnet
+
+        form = self._window.native
+
+        def _apply() -> None:
+            form.browser.webview.Visible = visible
+
+        form.Invoke(Action(_apply))
 
     def _logical_size(self, height: int) -> tuple[int, int]:
         """Return the window size in logical pixels for a content *height* in CSS pixels."""
