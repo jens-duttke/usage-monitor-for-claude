@@ -6,6 +6,7 @@ System tray application class with adaptive polling and event handling.
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -23,7 +24,7 @@ from .command import run_event_command
 from .instance_id import effective_config_dir, is_default_config_dir
 from .platforms import (
     TOOLTIP_MAX_LENGTH, autostart_supported, get_idle_seconds, install_tray_activate_handler, install_tray_click_handler,
-    is_autostart_enabled, is_screensaver_running, is_workstation_locked, set_autostart, show_error_box,
+    is_autostart_enabled, is_screensaver_running, is_workstation_locked, restore_tray_icon, set_autostart, show_error_box,
     show_notification, sync_autostart_path, taskbar_uses_light_theme, watch_theme_change,
 )
 from .settings import (
@@ -41,6 +42,8 @@ from .popup import PopupWindowCache, UsagePopup, new_window_cache
 from .tray_icon import create_icon_image, create_status_image
 
 __all__ = ['UsageMonitorForClaude', 'crash_log']
+
+log = logging.getLogger(__name__)
 
 
 def _future_iso(**kwargs: float) -> str:
@@ -1028,6 +1031,10 @@ class UsageMonitorForClaude:
             throttled_seen = self._polling_throttled()
             while self.running and time.time() < target:
                 time.sleep(1)
+
+                # Skipped while quitting, where pystray removes the icon on purpose.
+                if self.running and restore_tray_icon(self.icon):
+                    log.info('tray icon was missing, added it again')
 
                 # React to a credentials token change between polls. A switch to
                 # a different account forces an immediate refresh (bypassing the
