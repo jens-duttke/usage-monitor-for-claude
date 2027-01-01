@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The [forecast chart](docs/configuration.md#forecast-chart) moves to the quota that is about to run out when the one on your tray icon lasts - before, it kept showing a session that looked fine while the weekly quota was heading to run out days before its reset
+
 [Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.28.1...HEAD)
 
 ## [1.28.1] - 2026-12-25

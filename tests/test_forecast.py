@@ -2,7 +2,7 @@
 Forecast Tests
 ===============
 
-Unit tests for record_samples(), record_activity() and usage_forecast().
+Unit tests for record_samples(), record_activity(), usage_forecast() and charted_forecast().
 """
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from usage_monitor_for_claude.forecast import (
-    _MAX_SPREAD_SECONDS, MAX_SAMPLES, _approximate_time, _reading_at, _usual_share, _usual_usage, record_activity, record_samples, usage_forecast,
+    _MAX_SPREAD_SECONDS, MAX_SAMPLES, _approximate_time, _reading_at, _usual_share, _usual_usage, charted_forecast, record_activity, record_samples,
+    usage_forecast,
 )
 from usage_monitor_for_claude.formatting import PERIOD_5H, PERIOD_7D, format_clock
 from usage_monitor_for_claude.i18n import T
@@ -695,6 +696,77 @@ class TestApproximateTime(unittest.TestCase):
     def test_session_one_hour_away_rounds_to_the_hour(self):
         """Exactly an hour away is no longer near."""
         self.assertEqual(_approximate_time(self._local(14, 10), PERIOD_5H, self._local(13, 10)), self._clock(14, 0))
+
+
+# ---------------------------------------------------------------------------
+# charted_forecast
+# ---------------------------------------------------------------------------
+
+class TestChartedForecast(unittest.TestCase):
+    """Tests for choosing the quota drawn as a chart.
+
+    Every case is three days into the week and halfway through the session.
+    """
+
+    NOW = _at(3)
+    OTHERS = ('seven_day', 'seven_day_fable')
+
+    def _usage(self, session: float, weekly: float, fable: float = 0.0) -> dict:
+        session_reset = (self.NOW + timedelta(hours=2.5)).isoformat()
+        return {
+            'five_hour': {'utilization': session, 'resets_at': session_reset},
+            'seven_day': _weekly(weekly), 'seven_day_fable': _weekly(fable),
+        }
+
+    def _charted(self, usage: dict, others: tuple[str, ...] = OTHERS) -> tuple[str, dict | None]:
+        return charted_forecast('five_hour', others, usage, {}, self.NOW)
+
+    def test_preferred_quota_drawn_while_all_last(self):
+        field, chart = self._charted(self._usage(session=18, weekly=20))
+        self.assertEqual(field, 'five_hour')
+        self.assertFalse(chart['runs_out'])
+
+    def test_quota_about_to_run_out_takes_the_chart(self):
+        """A quiet session must not hide a weekly quota that runs out early."""
+        field, chart = self._charted(self._usage(session=18, weekly=70))
+        self.assertEqual(field, 'seven_day')
+        self.assertTrue(chart['runs_out'])
+
+    def test_preferred_quota_keeps_the_chart_when_it_runs_out_too(self):
+        field, _ = self._charted(self._usage(session=80, weekly=70))
+        self.assertEqual(field, 'five_hour')
+
+    def test_earliest_run_out_wins(self):
+        """The order of the fields does not decide between several quotas at risk."""
+        usage = self._usage(session=18, weekly=60, fable=90)
+        self.assertEqual(self._charted(usage)[0], 'seven_day_fable')
+        self.assertEqual(self._charted(usage, others=self.OTHERS[::-1])[0], 'seven_day_fable')
+
+    def test_run_outs_compared_across_periods(self):
+        """A session run-out in an hour comes before a weekly one in a day, whatever share of its window that is."""
+        usage = self._usage(session=80, weekly=70, fable=10)
+        field, _ = charted_forecast('seven_day_fable', ('seven_day', 'five_hour'), usage, {}, self.NOW)
+        self.assertEqual(field, 'five_hour')
+
+    def test_exhausted_quota_does_not_take_the_chart(self):
+        self.assertEqual(self._charted(self._usage(session=18, weekly=20, fable=100))[0], 'five_hour')
+
+    def test_exact_pace_is_not_at_risk(self):
+        """A pace that ends at 100% right at the reset lasts."""
+        self.assertEqual(self._charted(self._usage(session=18, weekly=300 / 7))[0], 'five_hour')
+
+    def test_preferred_quota_without_forecast_gives_way(self):
+        """A session without a running window has no chart of its own, so a quota at risk still gets one."""
+        usage = self._usage(session=0, weekly=70)
+        usage['five_hour']['resets_at'] = None
+        self.assertEqual(self._charted(usage)[0], 'seven_day')
+        usage['seven_day'] = _weekly(20)
+        self.assertEqual(self._charted(usage), ('five_hour', None))
+
+    def test_missing_and_null_quotas_are_skipped(self):
+        usage = self._usage(session=18, weekly=20)
+        usage['seven_day_fable'] = None
+        self.assertEqual(self._charted(usage, others=(*self.OTHERS, 'unknown'))[0], 'five_hour')
 
 
 if __name__ == '__main__':

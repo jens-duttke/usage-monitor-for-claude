@@ -162,9 +162,11 @@ Prefix a field name with `"-"` to hide its bar, for example `"-iguana_necktie"`.
 
 Set `forecast_chart` to draw the quota on your tray icon as a chart in the detail popup, in place of its bar.
 
+If that quota lasts until its reset but another one in the popup is heading to run out, the chart moves to the other one - for example to the weekly quota while the session looks fine. If several are, it shows the one that runs out first. Quotas listed in [`compact_hide`](#compact-pinned-view) and quotas already used up never take the chart over.
+
 | Key | Default | Description |
 |-----|---------|-------------|
-| `forecast_chart` | `false` | Draw the popup entry of the first [`icon_fields`](#tray-icon-bars) quota as a chart instead of a bar |
+| `forecast_chart` | `false` | Draw the popup entry of the first [`icon_fields`](#tray-icon-bars) quota, or of one about to run out, as a chart instead of a bar |
 
 ```json
 {
@@ -208,7 +210,7 @@ The tray icon displays two small progress bars. By default, these show the sessi
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `icon_fields` | `["five_hour", "seven_day"]` | Which two usage fields to show as icon bars. The first entry is the top bar (also determines the icon text and the quota of the [forecast chart](#forecast-chart)), the second is the bottom bar |
+| `icon_fields` | `["five_hour", "seven_day"]` | Which two usage fields to show as icon bars. The first entry is the top bar (also determines the icon text and the usual quota of the [forecast chart](#forecast-chart)), the second is the bottom bar |
 | `icon_style` | `"number+bars"` | Icon layout: `"number+bars"` shows the first field's percentage above two progress bars; `"numbers"` shows both fields as two stacked percentages without bars |
 
 Must be an array of exactly 2 non-empty strings. Unknown field names are accepted. A field gives up its place when it is `null` or missing from the API response, for example the session quota on a plan without one, and also when it names a quota type that does not apply to your account. The remaining field then moves to the top if needed, and the next bar of the detail popup fills the free place. A bar shows 0% only when no other quota is left.

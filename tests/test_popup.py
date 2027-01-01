@@ -191,6 +191,34 @@ class TestSnapshotToDict(unittest.TestCase):
         self.assertIsNone(charts['seven_day'])
         self.assertIsNotNone(charts['seven_day_sonnet'])
 
+    def _session_and_weekly_charts(self, weekly_pct, compact_hide=()):
+        """Charts of a calm session next to a weekly quota at *weekly_pct*, both halfway through."""
+        now = datetime.now(timezone.utc)
+        usage = {
+            'five_hour': {'utilization': 18, 'resets_at': (now + timedelta(hours=2.5)).isoformat()},
+            'seven_day': {'utilization': weekly_pct, 'resets_at': (now + timedelta(days=3.5)).isoformat()},
+        }
+        with patch('usage_monitor_for_claude.popup.FORECAST_CHART', True), \
+             patch('usage_monitor_for_claude.popup.ICON_FIELDS', ['five_hour', 'seven_day']), \
+             patch('usage_monitor_for_claude.popup.COMPACT_HIDE', list(compact_hide)):
+            return self._charts(_snap(usage=usage))
+
+    def test_chart_moves_to_quota_about_to_run_out(self):
+        """Exactly one entry carries the chart: the weekly quota once it is the one at risk."""
+        charts = self._session_and_weekly_charts(weekly_pct=30)
+        self.assertIsNotNone(charts['five_hour'])
+        self.assertIsNone(charts['seven_day'])
+
+        charts = self._session_and_weekly_charts(weekly_pct=80)
+        self.assertIsNone(charts['five_hour'])
+        self.assertTrue(charts['seven_day']['runs_out'])
+
+    def test_bar_hidden_while_pinned_does_not_take_the_chart(self):
+        """The pinned view would lose the chart to an entry it does not show."""
+        charts = self._session_and_weekly_charts(weekly_pct=80, compact_hide=['seven_day'])
+        self.assertIsNotNone(charts['five_hour'])
+        self.assertIsNone(charts['seven_day'])
+
     def test_no_separate_forecast_payload(self):
         """The chart lives in its usage entry; there is no section of its own."""
         _, usage = self._chart_usage()

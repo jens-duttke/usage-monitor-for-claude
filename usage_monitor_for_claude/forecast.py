@@ -36,7 +36,7 @@ from .formatting import divider_positions, elapsed_fraction, field_period, forma
 from .i18n import T
 from .settings import TIME_FORMAT
 
-__all__ = ['MAX_SAMPLES', 'record_activity', 'record_samples', 'usage_forecast']
+__all__ = ['MAX_SAMPLES', 'charted_forecast', 'record_activity', 'record_samples', 'usage_forecast']
 
 # Readings kept per quota - more than a week of polls at the normal cadence,
 # since unchanged readings collapse into the ends of a flat run.
@@ -190,6 +190,52 @@ def record_activity(
         result[field] = {'usage': tuple(gained), 'seconds': tuple(observed)}
 
     return result
+
+
+def charted_forecast(
+    preferred_field: str, other_fields: Sequence[str], usage: dict[str, Any], history: dict[str, dict[str, Any]], now: datetime,
+    activity: dict[str, dict[str, tuple[float, ...]]] | None = None,
+) -> tuple[str, dict[str, Any] | None]:
+    """Pick the quota the popup draws as a chart, and build its forecast.
+
+    The preferred quota keeps the chart unless it is going to last while
+    another one is heading to run out before its reset.  Of several such
+    quotas the one that runs out first is drawn.  An exhausted quota never
+    takes the chart over: it has nothing left to forecast.
+
+    Parameters
+    ----------
+    preferred_field : str
+        Quota field drawn while no other quota is at risk.
+    other_fields : sequence of str
+        Quota fields that may take the chart over.
+    usage, history, now, activity
+        Passed on to :func:`usage_forecast`.
+
+    Returns
+    -------
+    tuple
+        The field to draw and its chart payload, or None as the payload when
+        that field has no forecast.
+    """
+    preferred = usage_forecast(preferred_field, usage, history, now, activity)
+    if preferred and preferred['runs_out']:
+        return preferred_field, preferred
+
+    chosen_field, chosen = preferred_field, preferred
+    earliest_run_out = None
+    for field in other_fields:
+        forecast = usage_forecast(field, usage, history, now, activity)
+        if not forecast or not forecast['runs_out'] or not forecast['projection']:
+            continue
+
+        # The projection ends where the quota runs out.
+        seconds_left = (forecast['projection'][-1][0] - forecast['now_x']) * (field_period(field) or 0)
+        if earliest_run_out is None or seconds_left < earliest_run_out:
+            chosen_field, chosen = field, forecast
+            earliest_run_out = seconds_left
+
+    return chosen_field, chosen
 
 
 def usage_forecast(
