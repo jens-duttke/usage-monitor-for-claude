@@ -48,6 +48,7 @@ def _make_app(thresholds: list[float] | None = None) -> UsageMonitorForClaude:
         patch('usage_monitor_for_claude.app.is_workstation_locked', return_value=False),
         patch('usage_monitor_for_claude.app.is_screensaver_running', return_value=False),
         patch('usage_monitor_for_claude.app.get_idle_seconds', return_value=0.0),
+        patch('usage_monitor_for_claude.app.restore_tray_icon', return_value=False),
         patch('usage_monitor_for_claude.app.ICON_FIELDS', ['five_hour', 'seven_day']),
     ]
     for active_patch in app._patches:
@@ -2888,6 +2889,53 @@ class TestPollLoopAwayCadence(unittest.TestCase):
             self.app.poll_loop()
 
         self.assertEqual(self.app._next_poll_time, 5000.0 + 180)
+
+
+class TestPollLoopTrayIcon(unittest.TestCase):
+    """Tests for the poll loop bringing back a lost tray icon between polls."""
+
+    def setUp(self):
+        self.app = _make_app()
+        self.app.cache = MagicMock()
+        self.app.cache.last_success_time = 0.0
+
+    def tearDown(self):
+        _cleanup(self.app)
+
+    def _run_one_pass(self, restored: bool, sleep_side_effect=None) -> MagicMock:
+        """Run one wait pass and return the restore_tray_icon mock."""
+        with patch('usage_monitor_for_claude.app.restore_tray_icon', return_value=restored) as mock_restore, \
+             patch('usage_monitor_for_claude.app.time.sleep', side_effect=sleep_side_effect), \
+             patch('usage_monitor_for_claude.app.time.time', return_value=1000.0), \
+             patch.object(self.app, 'update'), \
+             patch.object(self.app, '_calculate_poll_interval', return_value=180), \
+             patch.object(self.app, '_polling_throttled', side_effect=_stop_after_one_pass(self.app)):
+            self.app.poll_loop()
+
+        return mock_restore
+
+    def test_checked_while_waiting_for_the_next_poll(self):
+        """The icon is checked on every wait pass, not only when a poll is due."""
+        self._run_one_pass(restored=False).assert_called_once_with(self.app.icon)
+
+    def test_restored_icon_is_logged(self):
+        """A recovery leaves a trace in the verbose log."""
+        with self.assertLogs('usage_monitor_for_claude.app', level='INFO') as logs:
+            self._run_one_pass(restored=True)
+
+        self.assertIn('tray icon was missing', logs.output[0])
+
+    def test_present_icon_is_not_logged(self):
+        """The check runs every second, so the normal case must stay silent."""
+        with self.assertNoLogs('usage_monitor_for_claude.app', level='INFO'):
+            self._run_one_pass(restored=False)
+
+    def test_not_restored_while_quitting(self):
+        """An icon removed by Quit must not be added back."""
+        def quit_during_sleep(_seconds: float) -> None:
+            self.app.running = False
+
+        self._run_one_pass(restored=True, sleep_side_effect=quit_during_sleep).assert_not_called()
 
 
 class TestPollLoopAccountSwitch(unittest.TestCase):

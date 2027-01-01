@@ -582,6 +582,16 @@ class TestInstallTrayClickHandler(unittest.TestCase):
         self.assertEqual(icon._message_handlers, original)
 
 
+class TestRestoreTrayIcon(unittest.TestCase):
+
+    def test_leaves_the_icon_to_the_indicator_library(self):
+        """The indicator library registers the icon again itself."""
+        icon = MagicMock()
+
+        self.assertFalse(linux.restore_tray_icon(icon))
+        icon._show.assert_not_called()
+
+
 class TestInstallTrayActivateHandler(unittest.TestCase):
     """Tests for answering the panel's Activate call."""
 
@@ -705,6 +715,7 @@ class TestImportsWithoutPyGObject(unittest.TestCase):
             'assert linux.double_click_seconds() == linux._DEFAULT_DOUBLE_CLICK_SECONDS\n'
             'assert linux.install_tray_click_handler(None, None, None) is False\n'
             'assert linux.install_tray_activate_handler(None) is False\n'
+            'assert linux.restore_tray_icon(None) is False\n'
             'assert linux.set_dpi_awareness() is None\n'
             'assert linux.register_notification_identity() is False\n'
             "assert all('not available' in value for _, value in linux.diagnostic_runtime_rows())\n"

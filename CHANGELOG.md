@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, the tray icon comes back by itself within seconds when the taskbar loses it - before, the app kept running without an icon until you restarted it
+
 [Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.28.1...HEAD)
 
 ## [1.28.1] - 2026-12-25

@@ -33,7 +33,7 @@ __all__ = [
     'autostart_supported', 'install_tray_activate_handler', 'install_tray_click_handler', 'prepare_gui_environment', 'set_dpi_awareness',
     'diagnostic_post_init_rows', 'diagnostic_runtime_rows', 'diagnostic_system_rows',
     'double_click_seconds', 'get_idle_seconds', 'is_autostart_enabled',
-    'is_screensaver_running', 'is_workstation_locked', 'load_font', 'no_window_kwargs', 'register_notification_identity', 'runtime_directory',
+    'is_screensaver_running', 'is_workstation_locked', 'load_font', 'no_window_kwargs', 'register_notification_identity', 'restore_tray_icon', 'runtime_directory',
     'set_autostart', 'setup_console', 'show_error_box', 'show_notification', 'show_topmost_error', 'show_warning_box',
     'sync_autostart_path', 'system_time_format', 'taskbar_uses_light_theme', 'watch_theme_change',
 ]
@@ -696,6 +696,15 @@ def install_tray_click_handler(
     ``Activate`` call, see :func:`install_tray_activate_handler`, which
     carries no click count.  There is nothing to defer or swallow, and the
     double-click command is surfaced through the menu instead.
+    """
+    return False
+
+
+def restore_tray_icon(icon: Any) -> bool:
+    """Report that there is no lost icon to restore.
+
+    The indicator library watches for the panel's StatusNotifierWatcher and
+    registers the icon again by itself whenever that service reappears.
     """
     return False
 

@@ -32,7 +32,7 @@ __all__ = [
     'diagnostic_display_rows', 'diagnostic_post_init_rows', 'diagnostic_runtime_rows',
     'diagnostic_system_rows', 'double_click_seconds', 'get_idle_seconds',
     'is_autostart_enabled', 'is_screensaver_running', 'is_workstation_locked', 'load_font', 'no_window_kwargs',
-    'register_notification_identity', 'set_autostart', 'show_error_box', 'show_notification', 'show_warning_box',
+    'register_notification_identity', 'restore_tray_icon', 'set_autostart', 'show_error_box', 'show_notification', 'show_warning_box',
     'setup_console', 'show_topmost_error', 'sync_autostart_path', 'system_time_format',
     'taskbar_uses_light_theme', 'watch_theme_change',
 ]
@@ -111,6 +111,15 @@ class _LASTINPUTINFO(ctypes.Structure):
     _fields_ = [
         ('cbSize', ctypes.wintypes.UINT),
         ('dwTime', ctypes.wintypes.DWORD),
+    ]
+
+
+class _NOTIFYICONIDENTIFIER(ctypes.Structure):
+    _fields_ = [
+        ('cbSize', ctypes.wintypes.DWORD),
+        ('hWnd', ctypes.wintypes.HWND),
+        ('uID', ctypes.wintypes.UINT),
+        ('guidItem', ctypes.c_byte * 16),
     ]
 
 
@@ -740,6 +749,37 @@ def install_tray_click_handler(
             return True
 
     return False
+
+
+def restore_tray_icon(icon: Any) -> bool:
+    """Add the tray icon again if the taskbar no longer has it.
+
+    pystray ignores the result of every ``Shell_NotifyIcon`` call, so an icon
+    the taskbar dropped, or never accepted because it was busy at sign-in,
+    would stay gone until Explorer restarts.  Adding an icon the taskbar
+    still has is rejected without any effect, so a failed lookup never
+    produces a second icon.
+
+    Returns
+    -------
+    bool
+        True if the icon was missing and is back.
+    """
+    if _tray_icon_exists(icon):
+        return False
+
+    icon._show()
+
+    return _tray_icon_exists(icon)
+
+
+def _tray_icon_exists(icon: Any) -> bool:
+    """Return whether the taskbar has the icon, shown or in the overflow area."""
+    # pystray registers its icon without an ID, which leaves uID at 0.
+    identifier = _NOTIFYICONIDENTIFIER(cbSize=ctypes.sizeof(_NOTIFYICONIDENTIFIER), hWnd=icon._hwnd, uID=0)
+    position = ctypes.wintypes.RECT()
+
+    return ctypes.windll.shell32.Shell_NotifyIconGetRect(ctypes.byref(identifier), ctypes.byref(position)) >= 0
 
 
 def set_dpi_awareness() -> None:

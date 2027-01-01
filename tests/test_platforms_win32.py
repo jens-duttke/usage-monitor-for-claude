@@ -1084,6 +1084,57 @@ class TestInstallTrayActivateHandler(unittest.TestCase):
         on_activate.assert_not_called()
 
 
+class TestRestoreTrayIcon(unittest.TestCase):
+    """Tests for adding back an icon the taskbar no longer has."""
+
+    _S_OK = 0
+    _E_FAIL = -2147467259
+
+    def setUp(self):
+        self.icon = MagicMock()
+        self.icon._hwnd = 0x1234
+
+    def _restore(self, *results: int) -> tuple[bool, MagicMock]:
+        """Run the restore with the given answers of the taskbar."""
+        with patch.object(win32.ctypes.windll.shell32, 'Shell_NotifyIconGetRect', side_effect=results, create=True) as mock_get_rect:
+            return win32.restore_tray_icon(self.icon), mock_get_rect
+
+    def test_present_icon_is_left_alone(self):
+        """An icon the taskbar knows is not added again."""
+        restored, _mock_get_rect = self._restore(self._S_OK)
+
+        self.assertFalse(restored)
+        self.icon._show.assert_not_called()
+
+    def test_missing_icon_is_added(self):
+        """An icon the taskbar lost is added and reported as restored."""
+        restored, _mock_get_rect = self._restore(self._E_FAIL, self._S_OK)
+
+        self.assertTrue(restored)
+        self.icon._show.assert_called_once_with()
+
+    def test_rejected_icon_is_not_reported_as_restored(self):
+        """Without a taskbar the attempt fails, and the next check tries again."""
+        restored, _mock_get_rect = self._restore(self._E_FAIL, self._E_FAIL)
+
+        self.assertFalse(restored)
+        self.icon._show.assert_called_once_with()
+
+    def test_asks_for_the_icon_pystray_registered(self):
+        """The lookup names pystray's window and the ID it leaves at zero."""
+        _restored, mock_get_rect = self._restore(self._S_OK)
+
+        identifier = mock_get_rect.call_args.args[0]._obj
+        self.assertEqual((identifier.hWnd, identifier.uID), (0x1234, 0))
+        self.assertEqual(identifier.cbSize, win32.ctypes.sizeof(identifier))
+
+    def test_real_taskbar_rejects_an_unknown_window(self):
+        """The unmocked call answers for a window without an icon instead of raising."""
+        self.icon._hwnd = None
+
+        self.assertFalse(win32._tray_icon_exists(self.icon))
+
+
 class TestInstallTrayClickHandler(unittest.TestCase):
     """Tests for the double-click dispatcher grafted onto pystray."""
 
