@@ -40,18 +40,24 @@ All usage data is kept in memory only and discarded when the application closes.
 settings file (`usage-monitor-settings.json`) is read-only. The complete list of what the
 application changes on your system follows - there is nothing else.
 
-**On Windows** no files are written at all. Two values are written to the registry, both under
+**On Windows** no files are written at all. Up to three values are written to the registry, both under
 `HKEY_CURRENT_USER`:
 
 - `Software\Classes\AppUserModelId\JensDuttke.UsageMonitorForClaude` - the display name and icon
   shown in the header of the application's notifications. Re-registered on every start.
 - `Software\Microsoft\Windows\CurrentVersion\Run` - the autostart entry. Written only when you
   enable autostart from the tray menu, removed when you disable it again.
+- `Software\UsageMonitorForClaude`, value `ForecastChart` - whether the forecast chart is on. Written
+  only when you turn the chart on or off in the tray menu, removed when your choice matches the
+  settings file again.
 
 **On Linux** the registry has no equivalent, so the same concerns need files:
 
 - `~/.config/autostart/usage-monitor-for-claude.desktop` - the autostart entry. Written only when
   you enable autostart from the tray menu, removed when you disable it again.
+- `~/.config/usage-monitor-for-claude/forecast-chart` - whether the forecast chart is on. Written only
+  when you turn the chart on or off in the tray menu, removed when your choice matches the settings
+  file again.
 - `$XDG_RUNTIME_DIR/usage-monitor-for-claude.lock` - a lock file that prevents a second instance
   from running. It holds the process id and version, is created with owner-only permissions
   (`0600`), and lives in the session's runtime directory, which the system clears at logout.

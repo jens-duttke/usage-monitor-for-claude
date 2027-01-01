@@ -33,7 +33,7 @@ __all__ = [
     'diagnostic_system_rows', 'double_click_seconds', 'get_idle_seconds',
     'is_autostart_enabled', 'is_screensaver_running', 'is_workstation_locked', 'load_font', 'no_window_kwargs',
     'register_notification_identity', 'set_autostart', 'show_error_box', 'show_notification', 'show_warning_box',
-    'setup_console', 'show_topmost_error', 'sync_autostart_path', 'system_time_format',
+    'setup_console', 'show_topmost_error', 'store_forecast_chart', 'stored_forecast_chart', 'sync_autostart_path', 'system_time_format',
     'taskbar_uses_light_theme', 'watch_theme_change',
 ]
 
@@ -55,6 +55,10 @@ _WEBVIEW2_GUIDS = [
 
 AUTOSTART_REG_KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
 AUTOSTART_REG_BASE_NAME = 'UsageMonitorForClaude'
+
+# Holds the choice made in the tray menu while it differs from the settings file.
+_CHOICES_REG_KEY = r'Software\UsageMonitorForClaude'
+_FORECAST_CHART_REG_BASE_NAME = 'ForecastChart'
 
 # Stable per-application identity.  Every instance (one per Claude account)
 # shares it, so notifications group under one name and logo.
@@ -308,6 +312,32 @@ def sync_autostart_path() -> None:
 
     if stored != _autostart_command():
         set_autostart(True)
+
+
+def stored_forecast_chart() -> bool | None:
+    """Return the forecast chart choice made in the tray menu, or None without one."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _CHOICES_REG_KEY) as key:
+            stored, value_type = winreg.QueryValueEx(key, _FORECAST_CHART_REG_BASE_NAME + config_dir_suffix())
+    except OSError:
+        return None
+
+    return bool(stored) if value_type == winreg.REG_DWORD else None
+
+
+def store_forecast_chart(enabled: bool | None) -> None:
+    """Remember the forecast chart choice across restarts, or forget it with None."""
+    value_name = _FORECAST_CHART_REG_BASE_NAME + config_dir_suffix()
+    if enabled is not None:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _CHOICES_REG_KEY) as key:
+            winreg.SetValueEx(key, value_name, 0, winreg.REG_DWORD, int(enabled))
+        return
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _CHOICES_REG_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, value_name)
+    except FileNotFoundError:
+        pass
 
 
 def register_notification_identity() -> bool:

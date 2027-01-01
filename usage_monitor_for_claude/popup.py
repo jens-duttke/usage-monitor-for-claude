@@ -33,7 +33,7 @@ from .formatting import (
 from .i18n import T
 from .platforms.popup import FRESH_HOST_ON_OPEN, OPEN_TIMEOUT, REUSE_WINDOW, WINDOW_KWARGS, PopupHost, popup_url, reload_popup
 from .settings import (
-    BAR_BG, BAR_DIVIDER, BAR_FG, BAR_FG_WARN, BAR_MARKER, BG, COMPACT_HIDE, FG, FG_DIM, FG_HEADING, FG_LINK, FORECAST_CHART, ICON_FIELDS, POPUP_FIELDS,
+    BAR_BG, BAR_DIVIDER, BAR_FG, BAR_FG_WARN, BAR_MARKER, BG, COMPACT_HIDE, FG, FG_DIM, FG_HEADING, FG_LINK, ICON_FIELDS, POPUP_FIELDS,
 )
 
 _POPUP_DOCUMENT = Path(__file__).parent / 'popup' / 'popup.html'
@@ -148,7 +148,7 @@ def _snapshot_to_dict(
     if snap.usage:
         # The quota the tray icon shows as its number can be drawn as a chart;
         # an entry without a forecast (no period, no reset window) keeps its bar.
-        chart_field = resolve_icon_fields(ICON_FIELDS, POPUP_FIELDS, snap.usage)[0][0] if FORECAST_CHART else None
+        chart_field = resolve_icon_fields(ICON_FIELDS, POPUP_FIELDS, snap.usage)[0][0] if snap.forecast_chart else None
         now = datetime.now(timezone.utc)
         for label, entry, period, field in _usage_entries(snap.usage):
             if not entry or entry.get('utilization') is None:

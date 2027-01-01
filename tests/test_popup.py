@@ -24,6 +24,7 @@ from usage_monitor_for_claude.popup import (
 def _snap(
     usage=None, profile=None, prepaid=None, last_success_time=None,
     refreshing=False, last_error=None, version=1, manual_refresh_reason=None, manual_refresh_retry_at=None,
+    forecast_chart=False,
 ) -> CacheSnapshot:
     """Build a CacheSnapshot with convenient defaults."""
     return CacheSnapshot(
@@ -36,6 +37,7 @@ def _snap(
         version=version,
         manual_refresh_reason=manual_refresh_reason,
         manual_refresh_retry_at=manual_refresh_retry_at,
+        forecast_chart=forecast_chart,
     )
 
 
@@ -179,23 +181,21 @@ class TestSnapshotToDict(unittest.TestCase):
     def test_bar_is_the_default(self):
         """Without the setting no entry carries a chart."""
         _, usage = self._chart_usage()
-        with patch('usage_monitor_for_claude.popup.FORECAST_CHART', False):
-            charts = self._charts(_snap(usage=usage))
+        charts = self._charts(_snap(usage=usage))
         self.assertEqual(charts, {'seven_day': None, 'seven_day_sonnet': None})
 
     def test_chart_replaces_bar_of_icon_top_field(self):
         """The setting gives a chart only to the quota the tray icon shows as its number."""
         _, usage = self._chart_usage()
-        with patch('usage_monitor_for_claude.popup.FORECAST_CHART', True), patch('usage_monitor_for_claude.popup.ICON_FIELDS', ['five_hour', 'seven_day_sonnet']):
-            charts = self._charts(_snap(usage=usage))
+        with patch('usage_monitor_for_claude.popup.ICON_FIELDS', ['five_hour', 'seven_day_sonnet']):
+            charts = self._charts(_snap(usage=usage, forecast_chart=True))
         self.assertIsNone(charts['seven_day'])
         self.assertIsNotNone(charts['seven_day_sonnet'])
 
     def test_no_separate_forecast_payload(self):
         """The chart lives in its usage entry; there is no section of its own."""
         _, usage = self._chart_usage()
-        with patch('usage_monitor_for_claude.popup.FORECAST_CHART', True):
-            result = _snapshot_to_dict(_snap(usage=usage), installations=[])
+        result = _snapshot_to_dict(_snap(usage=usage, forecast_chart=True), installations=[])
         self.assertNotIn('forecast', result)
 
     def test_chart_uses_snapshot_history(self):
@@ -203,16 +203,19 @@ class TestSnapshotToDict(unittest.TestCase):
         now = datetime.now(timezone.utc)
         resets_at, usage = self._chart_usage()
         history = {'seven_day': {'resets_at': resets_at, 'samples': (((now - timedelta(days=1)).timestamp(), 20.0),)}}
-        snap = CacheSnapshot(usage=usage, profile=None, prepaid=None, last_success_time=None, refreshing=False, last_error=None, version=1, history=history)
-        with patch('usage_monitor_for_claude.popup.FORECAST_CHART', True), patch('usage_monitor_for_claude.popup.ICON_FIELDS', ['seven_day', 'five_hour']):
+        snap = CacheSnapshot(
+            usage=usage, profile=None, prepaid=None, last_success_time=None, refreshing=False, last_error=None, version=1,
+            history=history, forecast_chart=True,
+        )
+        with patch('usage_monitor_for_claude.popup.ICON_FIELDS', ['seven_day', 'five_hour']):
             charts = self._charts(snap)
         self.assertEqual([y for _, y in charts['seven_day']['actual']], [0.0, 20.0, 50.0])
 
     def test_quota_without_period_keeps_its_bar(self):
         """A code-named quota in the icon's top slot has no period, so it stays a bar."""
         usage = {'iguana_necktie': {'utilization': 5.0, 'resets_at': '2026-11-05T07:59:00+00:00'}}
-        with patch('usage_monitor_for_claude.popup.FORECAST_CHART', True), patch('usage_monitor_for_claude.popup.ICON_FIELDS', ['iguana_necktie', 'five_hour']):
-            charts = self._charts(_snap(usage=usage))
+        with patch('usage_monitor_for_claude.popup.ICON_FIELDS', ['iguana_necktie', 'five_hour']):
+            charts = self._charts(_snap(usage=usage, forecast_chart=True))
         self.assertEqual(charts, {'iguana_necktie': None})
 
     # -- profile --

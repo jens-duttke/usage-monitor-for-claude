@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- "Show forecast chart" in the tray menu turns the [forecast chart](docs/configuration.md#forecast-chart) in the detail popup on or off right away and remembers your choice - no settings file needed
+
 [Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.28.1...HEAD)
 
 ## [1.28.1] - 2026-12-25

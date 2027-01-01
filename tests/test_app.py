@@ -21,19 +21,22 @@ from usage_monitor_for_claude.cache import UpdateResult, UsageCache
 from usage_monitor_for_claude.claude_cli import RefreshResult
 
 
-def _make_app(thresholds: list[float] | None = None) -> UsageMonitorForClaude:
+def _make_app(thresholds: list[float] | None = None, stored_forecast_chart: bool | None = None) -> UsageMonitorForClaude:
     """Create a UsageMonitorForClaude with mocked icon and configurable thresholds.
 
     Parameters
     ----------
     thresholds : list[float] or None
         Alert thresholds to use for all variants.  Defaults to ``[80, 95]``.
+    stored_forecast_chart : bool or None
+        Forecast chart choice remembered from an earlier run.
     """
     if thresholds is None:
         thresholds = [80, 95]
     with patch('usage_monitor_for_claude.app.pystray'), \
          patch('usage_monitor_for_claude.app.create_icon_image'), \
          patch('usage_monitor_for_claude.app.taskbar_uses_light_theme', return_value=False), \
+         patch('usage_monitor_for_claude.app.stored_forecast_chart', return_value=stored_forecast_chart), \
          patch('usage_monitor_for_claude.app.install_tray_activate_handler'):
         app = UsageMonitorForClaude()
     app.icon = MagicMock()
@@ -3823,6 +3826,45 @@ class TestDoubleClickCommand(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Tray double-click wiring
 # ---------------------------------------------------------------------------
+
+class TestForecastChartToggle(unittest.TestCase):
+    """Tests for the tray menu entry that switches the forecast chart."""
+
+    def _app(self, setting: bool, stored: bool | None = None) -> UsageMonitorForClaude:
+        for module in ('app', 'cache'):
+            setting_patch = patch(f'usage_monitor_for_claude.{module}.FORECAST_CHART', setting)
+            setting_patch.start()
+            self.addCleanup(setting_patch.stop)
+        app = _make_app(stored_forecast_chart=stored)
+        self.addCleanup(_cleanup, app)
+
+        return app
+
+    def test_setting_applies_without_a_stored_choice(self):
+        self.assertTrue(self._app(setting=True).cache.forecast_chart)
+        self.assertFalse(self._app(setting=False).cache.forecast_chart)
+
+    def test_stored_choice_overrides_the_setting(self):
+        self.assertFalse(self._app(setting=True, stored=False).cache.forecast_chart)
+        self.assertTrue(self._app(setting=False, stored=True).cache.forecast_chart)
+
+    def test_toggle_applies_at_once_and_is_stored(self):
+        """A choice that differs from the setting has to survive a restart."""
+        for setting in (False, True):
+            with self.subTest(setting=setting), patch('usage_monitor_for_claude.app.store_forecast_chart') as mock_store:
+                app = self._app(setting=setting)
+                app.on_toggle_forecast_chart()
+                self.assertIs(app.cache.forecast_chart, not setting)
+                mock_store.assert_called_once_with(not setting)
+
+    def test_toggle_back_to_the_setting_forgets_the_choice(self):
+        """Otherwise a later edit of the settings file would have no effect."""
+        app = self._app(setting=False, stored=True)
+        with patch('usage_monitor_for_claude.app.store_forecast_chart') as mock_store:
+            app.on_toggle_forecast_chart()
+        self.assertFalse(app.cache.forecast_chart)
+        mock_store.assert_called_once_with(None)
+
 
 class TestAutostartWiring(unittest.TestCase):
     """Tests for offering and maintaining the autostart entry."""

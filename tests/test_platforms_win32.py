@@ -383,6 +383,53 @@ class TestIsAutostartEnabled(_DefaultConfigDirTestCase):
         )
 
 
+class TestStoredForecastChart(_DefaultConfigDirTestCase):
+    """Tests for remembering the forecast chart choice in the registry."""
+
+    def setUp(self):
+        super().setUp()
+        winreg_patch = patch.object(win32, 'winreg')
+        self.winreg = winreg_patch.start()
+        self.addCleanup(winreg_patch.stop)
+        self.key = self.winreg.OpenKey.return_value.__enter__.return_value
+        self.created_key = self.winreg.CreateKey.return_value.__enter__.return_value
+
+    def test_reads_the_choice(self):
+        for stored, expected in ((1, True), (0, False)):
+            with self.subTest(stored=stored):
+                self.winreg.QueryValueEx.return_value = (stored, self.winreg.REG_DWORD)
+                self.assertIs(win32.stored_forecast_chart(), expected)
+
+    def test_no_choice_or_unreadable_key(self):
+        """A registry error must not keep the app from starting."""
+        for error in (FileNotFoundError, PermissionError):
+            with self.subTest(error=error):
+                self.winreg.OpenKey.side_effect = error
+                self.assertIsNone(win32.stored_forecast_chart())
+
+    def test_foreign_value_type_is_ignored(self):
+        self.winreg.QueryValueEx.return_value = ('0', self.winreg.REG_SZ)
+        self.assertIsNone(win32.stored_forecast_chart())
+
+    def test_stores_the_choice(self):
+        win32.store_forecast_chart(False)
+        self.winreg.SetValueEx.assert_called_once_with(self.created_key, 'ForecastChart', 0, self.winreg.REG_DWORD, 0)
+
+    def test_second_instance_has_its_own_value(self):
+        with patch.object(win32, 'config_dir_suffix', return_value='_abc123'):
+            win32.store_forecast_chart(True)
+        self.assertEqual(self.winreg.SetValueEx.call_args.args[1], 'ForecastChart_abc123')
+
+    def test_forgets_the_choice(self):
+        win32.store_forecast_chart(None)
+        self.winreg.DeleteValue.assert_called_once_with(self.key, 'ForecastChart')
+        self.winreg.CreateKey.assert_not_called()
+
+    def test_forgetting_without_a_choice_is_safe(self):
+        self.winreg.OpenKey.side_effect = FileNotFoundError
+        win32.store_forecast_chart(None)
+
+
 class TestSetAutostart(_DefaultConfigDirTestCase):
     """Tests for set_autostart()."""
 
