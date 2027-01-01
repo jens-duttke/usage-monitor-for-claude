@@ -453,7 +453,7 @@ TOOLTIP_FIELDS: list[str] = _S.get('tooltip_fields', ['five_hour', 'seven_day'])
 # Popup fields
 POPUP_FIELDS: list[str] = _S.get('popup_fields', ['*'])
 
-# Draw the popup entry of the tray icon's top quota as a forecast chart instead of a bar
+# Draw the popup entry of the tray icon's top quota, or of one about to run out, as a forecast chart instead of a bar
 FORECAST_CHART: bool = _S.get('forecast_chart', False)
 
 # Work-hour pacing: a missing schedule keeps wall-clock pacing, a missing field

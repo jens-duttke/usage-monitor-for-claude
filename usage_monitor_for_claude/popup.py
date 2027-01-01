@@ -26,7 +26,7 @@ import webview  # type: ignore[import-untyped]  # no type stubs available
 
 from . import __version__
 from .claude_cli import CHANGELOG_URL, find_installations
-from .forecast import usage_forecast
+from .forecast import charted_forecast
 from .formatting import (
     divider_positions, elapsed_pct, expand_popup_fields, field_period, format_credits, popup_label, resolve_icon_fields, time_until,
 )
@@ -146,11 +146,16 @@ def _snapshot_to_dict(
     # Usage bars
     usage = []
     if snap.usage:
-        # The quota the tray icon shows as its number can be drawn as a chart;
-        # an entry without a forecast (no period, no reset window) keeps its bar.
-        chart_field = resolve_icon_fields(ICON_FIELDS, POPUP_FIELDS, snap.usage)[0][0] if FORECAST_CHART else None
-        now = datetime.now(timezone.utc)
-        for label, entry, period, field in _usage_entries(snap.usage):
+        entries = _usage_entries(snap.usage)
+        chart_field, chart = None, None
+        if FORECAST_CHART:
+            # The quota the tray icon shows as its number, unless another one is
+            # about to run out.  A bar hidden in the pinned view cannot take the
+            # chart over, or that view would lose it.
+            icon_field = resolve_icon_fields(ICON_FIELDS, POPUP_FIELDS, snap.usage)[0][0]
+            other_fields = [field for _, _, _, field in entries if field != icon_field and field not in COMPACT_HIDE]
+            chart_field, chart = charted_forecast(icon_field, other_fields, snap.usage, snap.history, datetime.now(timezone.utc), snap.activity)
+        for label, entry, period, field in entries:
             if not entry or entry.get('utilization') is None:
                 continue
             pct = entry.get('utilization', 0) or 0
@@ -168,7 +173,8 @@ def _snapshot_to_dict(
                 'reset_text': time_until(resets_at) if resets_at else '',
                 'dividers': divider_positions(resets_at, period, field=field) if period else [],
                 'marker_rel': marker_rel,
-                'chart': usage_forecast(field, snap.usage, snap.history, now, snap.activity) if field == chart_field else None,
+                # Without a forecast (no period, no reset window) the entry keeps its bar.
+                'chart': chart if field == chart_field else None,
             })
 
     # Extra usage
