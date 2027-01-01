@@ -251,6 +251,62 @@ class TestSuccessState(unittest.TestCase):
         self.assertEqual(cache.snapshot.history, {})
         self.assertEqual(cache.snapshot.version, version_before)
 
+    @patch('usage_monitor_for_claude.cache.FORECAST_CHART', False)
+    def test_forecast_chart_turned_on_at_runtime(self):
+        """Turning the chart on logs the reading at hand and every later one."""
+        cache = _make_cache()
+        resets_at = '2026-11-05T19:00:00+00:00'
+        with patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 10.0, 'resets_at': resets_at}}):
+            cache.update()
+        self.assertFalse(cache.snapshot.forecast_chart)
+        version_before = cache.snapshot.version
+
+        cache.set_forecast_chart(True)
+
+        self.assertTrue(cache.snapshot.forecast_chart)
+        self.assertGreater(cache.snapshot.version, version_before)
+        self.assertEqual([pct for _, pct in cache.snapshot.history['seven_day']['samples']], [10.0])
+        cache._last_success_time = 0  # lift the cooldown for the second fetch
+        with patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 12.0, 'resets_at': resets_at}}):
+            cache.update()
+        self.assertEqual([pct for _, pct in cache.snapshot.history['seven_day']['samples']], [10.0, 12.0])
+
+    @patch('usage_monitor_for_claude.cache.FORECAST_CHART', False)
+    def test_forecast_chart_turned_on_before_the_first_fetch(self):
+        cache = _make_cache()
+        cache.set_forecast_chart(True)
+        self.assertTrue(cache.snapshot.forecast_chart)
+        self.assertEqual(cache.snapshot.history, {})
+
+    @patch('usage_monitor_for_claude.cache.FORECAST_CHART', True)
+    def test_forecast_chart_turned_off_keeps_the_log(self):
+        """Switching off stops the recording, but not at the price of what was learned."""
+        cache = _make_cache()
+        resets_at = '2026-11-05T19:00:00+00:00'
+        with patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 10.0, 'resets_at': resets_at}}):
+            cache.update()
+        cache.set_forecast_chart(False)
+        cache._last_success_time = 0  # lift the cooldown for the second fetch
+        with patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 12.0, 'resets_at': resets_at}}):
+            cache.update()
+
+        self.assertFalse(cache.snapshot.forecast_chart)
+        self.assertEqual([pct for _, pct in cache.snapshot.history['seven_day']['samples']], [10.0])
+
+    @patch('usage_monitor_for_claude.cache.FORECAST_CHART', True)
+    def test_account_switch_while_turned_off_drops_the_log(self):
+        """The kept log belongs to the previous account, so turning the chart back on must not show it."""
+        cache = _make_cache()
+        with patch('usage_monitor_for_claude.cache.fetch_usage', return_value={'seven_day': {'utilization': 10.0, 'resets_at': '2026-11-05T19:00:00+00:00'}}):
+            cache.update()
+        cache._activity = {'seven_day': {'usage': (1.0,) * 24, 'seconds': (3600.0,) * 24}}
+        cache.set_forecast_chart(False)
+
+        cache.restart_history()
+
+        self.assertEqual(cache.snapshot.history, {})
+        self.assertEqual(cache.snapshot.activity, {})
+
     @patch('usage_monitor_for_claude.cache.FORECAST_CHART', True)
     def test_restart_history_keeps_only_the_latest_reading(self):
         """After an account switch the log holds only the new account's first reading."""

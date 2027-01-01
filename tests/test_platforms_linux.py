@@ -428,6 +428,47 @@ def _autostart_entry_with_exec(command: str) -> str:
     return linux._autostart_entry().replace(f'Exec={linux._autostart_command()}', f'Exec={command}')
 
 
+class TestStoredForecastChart(unittest.TestCase):
+    """Tests for remembering the forecast chart choice in a file."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.directory = Path(self._tmp.name) / 'usage-monitor-for-claude'
+        for name, options in (('CHOICES_DIRECTORY', {'new': self.directory}), ('config_dir_suffix', {'return_value': ''})):
+            patcher = patch.object(linux, name, **options)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_no_choice_by_default(self):
+        self.assertIsNone(linux.stored_forecast_chart())
+        self.assertFalse(self.directory.exists())
+
+    def test_choice_survives(self):
+        for choice in (True, False):
+            with self.subTest(choice=choice):
+                linux.store_forecast_chart(choice)
+                self.assertIs(linux.stored_forecast_chart(), choice)
+
+    def test_forgets_the_choice(self):
+        linux.store_forecast_chart(True)
+        linux.store_forecast_chart(None)
+        self.assertIsNone(linux.stored_forecast_chart())
+        linux.store_forecast_chart(None)  # nothing left to remove
+
+    def test_second_instance_has_its_own_file(self):
+        with patch.object(linux, 'config_dir_suffix', return_value='_abc123'):
+            linux.store_forecast_chart(True)
+        self.assertIsNone(linux.stored_forecast_chart())
+
+    def test_damaged_file_is_ignored(self):
+        self.directory.mkdir()
+        for content in (b'', b'maybe', b'\xff\xfe'):
+            with self.subTest(content=content):
+                (self.directory / 'forecast-chart').write_bytes(content)
+                self.assertIsNone(linux.stored_forecast_chart())
+
+
 class TestAutostartSupport(unittest.TestCase):
     """Tests for whether the menu may offer autostart."""
 

@@ -2,6 +2,7 @@
     "popup_title": "Usage Monitor for Claude",
     "menu_show": "Claude 사용량 보기",
     "menu_quick_action": "Quick Action 실행",
+    "menu_forecast_chart": "예측 차트 보기",
     "tooltip_title": "Claude 사용량",
     "tooltip_rate_limited": "요청 제한 중, {time} 기준 데이터",
     "account": "계정",

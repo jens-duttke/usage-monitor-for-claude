@@ -35,7 +35,7 @@ __all__ = [
     'double_click_seconds', 'get_idle_seconds', 'is_autostart_enabled',
     'is_screensaver_running', 'is_workstation_locked', 'load_font', 'no_window_kwargs', 'register_notification_identity', 'runtime_directory',
     'set_autostart', 'setup_console', 'show_error_box', 'show_notification', 'show_topmost_error', 'show_warning_box',
-    'sync_autostart_path', 'system_time_format', 'taskbar_uses_light_theme', 'watch_theme_change',
+    'store_forecast_chart', 'stored_forecast_chart', 'sync_autostart_path', 'system_time_format', 'taskbar_uses_light_theme', 'watch_theme_change',
 ]
 
 # Third-party packages worth reporting in the diagnostics output.  pythonnet
@@ -49,6 +49,9 @@ TOOLTIP_MAX_LENGTH: int | None = None
 # XDG autostart: a .desktop file here is launched when the session starts.
 AUTOSTART_DIRECTORY = Path.home() / '.config' / 'autostart'
 AUTOSTART_BASE_NAME = 'usage-monitor-for-claude'
+
+# Holds the choice made in the tray menu while it differs from the settings file.
+CHOICES_DIRECTORY = Path.home() / '.config' / 'usage-monitor-for-claude'
 APPLICATION_NAME = 'Usage Monitor for Claude'
 
 # Session-bus endpoints. GNOME's Mutter reports idle time even on Wayland,
@@ -492,6 +495,32 @@ def set_autostart(enable: bool) -> None:
 
     AUTOSTART_DIRECTORY.mkdir(parents=True, exist_ok=True)
     path.write_text(_autostart_entry(), encoding='utf-8')
+
+
+def _forecast_chart_file() -> Path:
+    """Return the per-instance file holding the forecast chart choice."""
+    return CHOICES_DIRECTORY / f'forecast-chart{config_dir_suffix()}'
+
+
+def stored_forecast_chart() -> bool | None:
+    """Return the forecast chart choice made in the tray menu, or None without one."""
+    try:
+        stored = _forecast_chart_file().read_text(encoding='utf-8').strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+    return {'on': True, 'off': False}.get(stored)
+
+
+def store_forecast_chart(enabled: bool | None) -> None:
+    """Remember the forecast chart choice across restarts, or forget it with None."""
+    path = _forecast_chart_file()
+    if enabled is None:
+        path.unlink(missing_ok=True)
+        return
+
+    CHOICES_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    path.write_text('on\n' if enabled else 'off\n', encoding='utf-8')
 
 
 def sync_autostart_path() -> None:

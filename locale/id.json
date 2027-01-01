@@ -2,6 +2,7 @@
     "popup_title": "Usage Monitor for Claude",
     "menu_show": "Tampilkan penggunaan Claude",
     "menu_quick_action": "Jalankan Quick Action",
+    "menu_forecast_chart": "Tampilkan grafik prakiraan",
     "tooltip_title": "Penggunaan Claude",
     "tooltip_rate_limited": "Batas permintaan, data pukul {time}",
     "account": "AKUN",

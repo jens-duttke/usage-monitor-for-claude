@@ -60,6 +60,7 @@ class CacheSnapshot:
     activity: dict[str, dict[str, tuple[float, ...]]] = field(default_factory=dict)
     manual_refresh_reason: str | None = None
     manual_refresh_retry_at: float | None = None
+    forecast_chart: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,8 @@ class UsageCache:
         self._prepaid: dict[str, Any] | None = None
         self._prepaid_token: str | None = None
         self._prepaid_read_at: float | None = None
+        # Set from the tray menu; None follows the setting.
+        self._forecast_chart_choice: bool | None = None
         # Readings of the current quota windows, kept in memory only and
         # recorded only while the forecast chart is enabled.
         self._history: dict[str, dict[str, Any]] = {}
@@ -137,6 +140,11 @@ class UsageCache:
     @property
     def last_success_time(self) -> float | None:
         return self._last_success_time
+
+    @property
+    def forecast_chart(self) -> bool:
+        """Whether the forecast chart is drawn, and readings are logged for it."""
+        return FORECAST_CHART if self._forecast_chart_choice is None else self._forecast_chart_choice
 
     @property
     def refreshing(self) -> bool:
@@ -177,6 +185,7 @@ class UsageCache:
                 activity=self._activity,
                 manual_refresh_reason=reason,
                 manual_refresh_retry_at=retry_at,
+                forecast_chart=self.forecast_chart,
             )
 
     # Public methods
@@ -506,15 +515,29 @@ class UsageCache:
                 error += f'\n{server_msg}'
             self._last_error = error
 
+    def set_forecast_chart(self, enabled: bool) -> None:
+        """Turn the forecast chart on or off while the app runs.
+
+        Turning it on starts the log with the latest reading.  Turning it off
+        keeps what was learned, so switching back on does not start over.
+        """
+        with self._state_lock:
+            self._forecast_chart_choice = enabled
+            if enabled and self._last_success_time is not None:
+                self._history = record_samples(self._history, self._usage, self._last_success_time)
+            self._version += 1
+
     def restart_history(self) -> None:
         """Start the reading log and the activity profile over, after an account switch.
 
         Readings of the previous account must not continue into the new
         account's curve, nor shape its projection.  A similar reset time and
         an equal or higher utilization look like the same window to
-        ``record_samples()``.
+        ``record_samples()``.  With the chart off the log is only emptied.
         """
-        if not FORECAST_CHART:
+        if not self.forecast_chart:
+            self._history = {}
+            self._activity = {}
             return
 
         with self._state_lock:
@@ -544,7 +567,7 @@ class UsageCache:
             self._last_success_time = time.time()
             # Reassigned, never mutated in place, like _usage below.  Only the
             # forecast chart reads the log, so without it nothing is recorded.
-            if FORECAST_CHART:
+            if self.forecast_chart:
                 previous_history = self._history
                 self._history = record_samples(previous_history, data, self._last_success_time)
                 self._activity = record_activity(self._activity, previous_history, self._history)

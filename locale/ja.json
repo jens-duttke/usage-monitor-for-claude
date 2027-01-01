@@ -2,6 +2,7 @@
     "popup_title": "Usage Monitor for Claude",
     "menu_show": "Claude使用状況を表示",
     "menu_quick_action": "Quick Action を実行",
+    "menu_forecast_chart": "予測グラフを表示",
     "tooltip_title": "Claude使用状況",
     "tooltip_rate_limited": "リクエスト制限中、{time}時点のデータ",
     "account": "アカウント",

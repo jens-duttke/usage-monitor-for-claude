@@ -2,6 +2,7 @@
     "popup_title": "Usage Monitor for Claude",
     "menu_show": "Claude उपयोग दिखाएं",
     "menu_quick_action": "Quick Action चलाएँ",
+    "menu_forecast_chart": "पूर्वानुमान चार्ट दिखाएं",
     "tooltip_title": "Claude उपयोग",
     "tooltip_rate_limited": "अनुरोध सीमा, {time} का डेटा",
     "account": "खाता",

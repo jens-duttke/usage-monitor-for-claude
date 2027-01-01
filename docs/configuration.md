@@ -160,7 +160,7 @@ Prefix a field name with `"-"` to hide its bar, for example `"-iguana_necktie"`.
 
 ## Forecast chart
 
-Set `forecast_chart` to draw the quota on your tray icon as a chart in the detail popup, in place of its bar.
+Right-click the tray icon and choose **Show forecast chart** to draw the quota on your tray icon as a chart in the detail popup, in place of its bar. The change applies at once and is remembered. You can also set it in the settings file:
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -171,6 +171,8 @@ Set `forecast_chart` to draw the quota on your tray icon as a chart in the detai
     "forecast_chart": true
 }
 ```
+
+A choice made in the menu takes precedence over the settings file. Once you choose the same as in the file, the file decides again.
 
 The chart shows your usage so far and, as a dashed line, where it is heading by the reset. The text below it says where that line ends: "At this pace: empty ~Mon", or "At this pace: ~72% at reset" if the quota lasts. A session quota names a time instead of the day, rounded to the hour, or to the quarter hour if it is less than an hour away. This is an estimate, not a promise. A burst of usage can change it quickly.
 

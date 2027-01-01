@@ -2,6 +2,7 @@
     "popup_title": "Usage Monitor for Claude",
     "menu_show": "显示Claude用量",
     "menu_quick_action": "运行 Quick Action",
+    "menu_forecast_chart": "显示预测图表",
     "tooltip_title": "Claude用量",
     "tooltip_rate_limited": "请求受限，数据截至 {time}",
     "account": "账户",

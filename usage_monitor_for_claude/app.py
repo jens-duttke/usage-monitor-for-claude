@@ -24,10 +24,10 @@ from .instance_id import effective_config_dir, is_default_config_dir
 from .platforms import (
     TOOLTIP_MAX_LENGTH, autostart_supported, get_idle_seconds, install_tray_activate_handler, install_tray_click_handler,
     is_autostart_enabled, is_screensaver_running, is_workstation_locked, set_autostart, show_error_box,
-    show_notification, sync_autostart_path, taskbar_uses_light_theme, watch_theme_change,
+    show_notification, store_forecast_chart, stored_forecast_chart, sync_autostart_path, taskbar_uses_light_theme, watch_theme_change,
 )
 from .settings import (
-    ALERT_EXTRA_USAGE_SPENT, ALERT_TIME_AWARE, ALERT_TIME_AWARE_BELOW, ICON_FIELDS, IDLE_INTERVAL, IDLE_PAUSE, MCP_SERVER,
+    ALERT_EXTRA_USAGE_SPENT, ALERT_TIME_AWARE, ALERT_TIME_AWARE_BELOW, FORECAST_CHART, ICON_FIELDS, IDLE_INTERVAL, IDLE_PAUSE, MCP_SERVER,
     NOTIFY_CLAUDE_UPDATE, ON_RESET_COMMAND, ON_STARTUP_COMMAND, ON_THRESHOLD_COMMAND, POLL_ERROR, POLL_FAST,
     POLL_FAST_EXTRA, POLL_INTERVAL, POPUP_FIELDS, QUICK_ACTION_COMMAND, get_alert_thresholds,
 )
@@ -114,6 +114,9 @@ class UsageMonitorForClaude:
         """
         self.running = True
         self.cache = UsageCache()
+        forecast_chart_choice = stored_forecast_chart()
+        if forecast_chart_choice is not None:
+            self.cache.set_forecast_chart(forecast_chart_choice)
         self._manual_refresh_condition = threading.Condition()
         self._manual_refresh_active = False
         self._notification_identity_registered = notification_identity_registered
@@ -162,6 +165,10 @@ class UsageMonitorForClaude:
                 ),
                 pystray.MenuItem(T['refresh'], self.on_refresh),
                 pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    T['menu_forecast_chart'], self.on_toggle_forecast_chart,
+                    checked=lambda item: self.cache.forecast_chart,
+                ),
                 pystray.MenuItem(
                     T['autostart'], self.on_toggle_autostart,
                     checked=lambda item: is_autostart_enabled(),
@@ -218,6 +225,16 @@ class UsageMonitorForClaude:
 
     def on_toggle_autostart(self, icon: Any = None, item: Any = None) -> None:
         set_autostart(not is_autostart_enabled())
+
+    def on_toggle_forecast_chart(self, icon: Any = None, item: Any = None) -> None:
+        """Switch the forecast chart and remember the choice.
+
+        Only a choice that differs from the setting is stored, so choosing
+        what the settings file says anyway leaves that file in charge again.
+        """
+        enable = not self.cache.forecast_chart
+        self.cache.set_forecast_chart(enable)
+        store_forecast_chart(None if enable == FORECAST_CHART else enable)
 
     def on_restart(self, icon: Any = None, item: Any = None) -> None:
         self.restart_requested = True

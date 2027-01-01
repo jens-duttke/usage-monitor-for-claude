@@ -2,6 +2,7 @@
     "popup_title": "Usage Monitor for Claude",
     "menu_show": "Claude-Nutzung anzeigen",
     "menu_quick_action": "Quick Action ausführen",
+    "menu_forecast_chart": "Prognosediagramm anzeigen",
     "tooltip_title": "Claude-Nutzung",
     "tooltip_rate_limited": "Rate-Limit, Stand {time}",
     "account": "KONTO",
