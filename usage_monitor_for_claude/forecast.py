@@ -513,9 +513,10 @@ def _ticks(start: datetime, reset: datetime, period: int) -> list[dict[str, Any]
 def _approximate_time(when: datetime, period: int, now: datetime) -> str:
     """Format a projected instant no finer than the projection deserves.
 
-    A period of a day or longer names the weekday.  A session names the
-    clock time, rounded to the hour - or to the quarter hour when *when* is
-    less than an hour away - and never to a time at or before *now*.
+    A period of a day or longer names the weekday, unless *when* is less than
+    24 hours away.  Then, and for a session, it is the clock time, rounded to
+    the hour - or to the quarter hour when *when* is less than an hour away -
+    and never to a time at or before *now*.
 
     Parameters
     ----------
@@ -532,13 +533,14 @@ def _approximate_time(when: datetime, period: int, now: datetime) -> str:
         Localized weekday or clock time.
     """
     local = when.astimezone()
-    if period >= 24 * 3600:
-        return T['weekdays'][local.weekday()]
-
     step = _NEAR_ROUNDING_STEP if when - now < _ROUNDING_STEP else _ROUNDING_STEP
     hour = local.replace(minute=0, second=0, microsecond=0)
     rounded = hour + step * ((local - hour + step / 2) // step)
     if rounded <= now:
         rounded += step
+
+    # Compared after rounding: a full day ahead, the clock time would read as today's.
+    if period >= 24 * 3600 and rounded - now >= timedelta(days=1):
+        return T['weekdays'][local.weekday()]
 
     return format_clock(rounded, TIME_FORMAT == '24h')

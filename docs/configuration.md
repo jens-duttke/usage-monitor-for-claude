@@ -174,7 +174,7 @@ If that quota lasts until its reset but another one in the popup is heading to r
 }
 ```
 
-The chart shows your usage so far and, as a dashed line, where it is heading by the reset. The text below it says where that line ends: "At this pace: empty ~Mon", or "At this pace: ~72% at reset" if the quota lasts. A session quota names a time instead of the day, rounded to the hour, or to the quarter hour if it is less than an hour away. This is an estimate, not a promise. A burst of usage can change it quickly.
+The chart shows your usage so far and, as a dashed line, where it is heading by the reset. The text below it says where that line ends: "At this pace: empty ~Mon", or "At this pace: ~72% at reset" if the quota lasts. If the quota runs out within 24 hours, and for a session quota, it names a time instead of the day, rounded to the hour, or to the quarter hour if it is less than an hour away. This is an estimate, not a promise. A burst of usage can change it quickly.
 
 While the app runs, it learns in which hours of the day you usually use Claude. After 24 hours of running, the line of a quota of a day or longer rises in those hours and stays nearly flat in the others, such as the night. It then follows your pace of the last 24 hours. Before that, and for a session quota, it follows your average pace since the last reset and counts every hour the same. If you set [working hours](#work-hour-pacing), the line of a quota they apply to follows your average pace since the last reset and rises only during those hours. Restarting the app or switching to another account starts the learning over.
 

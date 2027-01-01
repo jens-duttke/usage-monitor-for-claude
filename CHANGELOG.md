@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The [forecast chart](docs/configuration.md#forecast-chart) moves to the quota that is about to run out when the one on your tray icon lasts - before, it kept showing a session that looked fine while the weekly quota was heading to run out days before its reset
+- When a weekly quota runs out within 24 hours, the forecast chart names the time, such as "At this pace: empty ~18:00", instead of only the day
 
 [Show all code changes](https://github.com/jens-duttke/usage-monitor-for-claude/compare/v1.28.1...HEAD)
 

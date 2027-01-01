@@ -675,7 +675,20 @@ class TestApproximateTime(unittest.TestCase):
 
     def test_weekly_names_the_weekday(self):
         when = self._local(13, 20)
-        self.assertEqual(_approximate_time(when, PERIOD_7D, self._local(9, 0)), T['weekdays'][when.weekday()])
+        self.assertEqual(_approximate_time(when, PERIOD_7D, self._local(9, 0) - timedelta(days=2)), T['weekdays'][when.weekday()])
+
+    def test_weekly_within_a_day_names_the_time(self):
+        """The weekday alone would not tell an hour from the whole evening."""
+        self.assertEqual(_approximate_time(self._local(18, 10), PERIOD_7D, self._local(16, 40)), self._clock(18, 0))
+        self.assertEqual(_approximate_time(self._local(17, 10), PERIOD_7D, self._local(16, 40)), self._clock(17, 15))
+        self.assertEqual(_approximate_time(self._local(2, 0), PERIOD_7D, self._local(16, 40) - timedelta(days=1)), self._clock(2, 0))
+
+    def test_weekly_time_never_reads_as_today_when_it_means_tomorrow(self):
+        """At 16:40, 16:35 tomorrow rounds to 17:00, which would be taken for today."""
+        when = self._local(16, 35)
+        now = self._local(16, 40) - timedelta(days=1)
+        self.assertEqual(_approximate_time(when, PERIOD_7D, now), T['weekdays'][when.weekday()])
+        self.assertEqual(_approximate_time(self._local(16, 10), PERIOD_7D, now), self._clock(16, 0))
 
     def test_session_far_away_rounds_to_the_hour(self):
         now = self._local(10, 0)
